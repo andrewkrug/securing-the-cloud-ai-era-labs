@@ -1,0 +1,26 @@
+# Credentials and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials
+.aws/
+
+# Terraform / OpenTofu
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!example.tfvars
+crash.log
+
+# Tooling
+node_modules/
+__pycache__/
+.venv/
+.DS_Store
+
+# Run records and raw recordings can contain account details
+.work/
+recordings/raw/

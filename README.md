@@ -1,0 +1,29 @@
+# Securing the Cloud in the AI Era: Labs
+
+Hands-on labs for Securing the Cloud in the AI Era, a course like a Volume II of
+Securing the Cloud Foundations. New students can start here too.
+
+> **Status: early planning.** There are no labs here yet, and the course title may change.
+
+## The course
+
+16 hours, taught as four half days.
+
+| Day | Topic |
+|---|---|
+| 1 | AWS fundamentals, finding your way around the console, and the types of user logins |
+| 2 | Observability and security: using logs, metrics, monitors and traces to detect security issues |
+| 3 | Identity and access, and purple teaming the cloud |
+| 4 | Building security automations, and using agents for infrastructure as code |
+
+## How these labs work
+
+- **Command line first.** Labs use the console only when they really need it.
+- **Open source first.** Labs lean heavily on open source tools.
+- **Kept working.** Every lab is written so it can be run, checked and recorded automatically.
+
+## Before you run a lab
+
+Use an AWS account made for learning, never one that holds real work or data. Labs create
+real resources that can cost money, and some run attack techniques on purpose. Only run
+them in accounts you own, and finish the cleanup steps.
