@@ -13,6 +13,7 @@ credentials
 *.tfstate.*
 *.tfvars
 !example.tfvars
+!**/test-cases/*.tfvars
 crash.log
 
 # Tooling
