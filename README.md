@@ -27,3 +27,7 @@ Securing the Cloud Foundations. New students can start here too.
 Use an AWS account made for learning, never one that holds real work or data. Labs create
 real resources that can cost money, and some run attack techniques on purpose. Only run
 them in accounts you own, and finish the cleanup steps.
+
+## License
+
+[Apache License 2.0](LICENSE)
