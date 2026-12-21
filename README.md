@@ -3,7 +3,7 @@
 Hands-on labs for Securing the Cloud in the AI Era, a course like a Volume II of
 Securing the Cloud Foundations. New students can start here too.
 
-> **Status: early planning.** There are no labs here yet, and the course title may change.
+> **Status: in progress.** More labs are coming, and the course title may change.
 
 ## The course
 
@@ -15,6 +15,10 @@ Securing the Cloud Foundations. New students can start here too.
 | 2 | Observability and security: using logs, metrics, monitors and traces to detect security issues |
 | 3 | Identity and access, and purple teaming the cloud |
 | 4 | Building security automations, and using agents for infrastructure as code |
+
+## Labs
+
+- [CloudTrail logging with CloudWatch](cloudtrail-logging/): record API calls and search them with SQL
 
 ## How these labs work
 
