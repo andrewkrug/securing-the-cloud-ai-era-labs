@@ -7,11 +7,6 @@ Parameters:
     Default: 'account-cloudtrail'
     Description: 'Name for the CloudTrail'
 
-  S3BucketPrefix:
-    Type: String
-    Default: 'cloudtrail-logs'
-    Description: 'Prefix for S3 bucket name (account ID and region will be appended)'
-
   RandomSuffix:
     Type: String
     Default: 'auto'
@@ -143,10 +138,7 @@ Resources:
     Type: AWS::S3::Bucket
     DeletionPolicy: Delete
     Properties:
-      BucketName: !If
-        - UseAutoSuffix
-        - !Sub 'ct-logs-${RandomSuffix}-${AWS::AccountId}'
-        - !Sub 'ct-logs-${RandomSuffix}-${AWS::AccountId}'
+      BucketName: !Sub 'ct-logs-${RandomSuffix}-${AWS::AccountId}'
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
@@ -181,10 +173,7 @@ Resources:
     DeletionPolicy: Delete
     DependsOn: LoggingBucket
     Properties:
-      BucketName: !If
-        - UseAutoSuffix
-        - !Sub 'ct-main-${RandomSuffix}-${AWS::AccountId}'
-        - !Sub 'ct-main-${RandomSuffix}-${AWS::AccountId}'
+      BucketName: !Sub 'ct-main-${RandomSuffix}-${AWS::AccountId}'
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:

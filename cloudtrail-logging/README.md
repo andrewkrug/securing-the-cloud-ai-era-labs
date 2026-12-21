@@ -33,4 +33,5 @@ for the events it analyzes. Clean up when you finish.
 ./cleanup.sh <stack-name>   # deploy.sh prints the name
 ```
 
-This deletes the stack and all of its logs.
+This deletes the stack and all of its logs. The encryption key is scheduled for deletion
+30 days later (AWS's minimum window), as `cleanup.sh` notes.
