@@ -6,6 +6,13 @@ STEAMPIPE_VERSION=v2.6.0
 AWS_PLUGIN_VERSION=1.38.2
 dir=/tmp/steampipe
 mkdir -p "$dir/bin"
+# The AWS plugin unpacks to about 400 MB, and the database needs room too.
+free_mb=$(df -Pm "$dir" | awk 'NR==2 {print $4}')
+if (( free_mb < 700 )); then
+    echo "Only ${free_mb} MB free in $(dirname "$dir"). Steampipe needs about 700 MB." >&2
+    echo "Free some space there, or close CloudShell and open a new session, then run ./install.sh again." >&2
+    exit 1
+fi
 cd "$dir"
 
 case "$(uname -s)-$(uname -m)" in
