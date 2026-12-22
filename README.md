@@ -20,6 +20,8 @@ Securing the Cloud Foundations. New students can start here too.
 
 - [CloudTrail logging with CloudWatch](cloudtrail-logging/): record API calls and search them with SQL
 - [Investigate CloudTrail logs with Athena](cloudtrail-athena/): find an attack in 3.5 years of real logs
+- [Discover exposure with Steampipe](steampipe-discovery/): ask your account in SQL what is exposed, then decide what to fix first
+- [Day 1 readiness check](readiness-check/): find out in fifteen minutes whether you can skip the set-up labs
 
 ## How these labs work
 

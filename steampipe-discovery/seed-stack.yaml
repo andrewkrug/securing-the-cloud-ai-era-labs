@@ -1,0 +1,101 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Steampipe discovery lab. Plants a few common exposures so the queries have something to find:
+  a build user with a long-lived key, an admin without MFA, an over-broad agent role, and a
+  server that is open to the internet and missing patches. Everything here is deleted by cleanup.sh.
+
+Parameters:
+  ServerImage:
+    Type: AWS::EC2::Image::Id
+    Description: An Amazon Linux 2023 image about a year old, so the server starts out behind on patches. deploy.sh picks it.
+
+Resources:
+  # People and keys
+  BuildBot:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: lab-build-bot
+      Tags: [{ Key: lab, Value: steampipe-discovery }]
+      Policies:
+        - PolicyName: deploy-anything
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [ "s3:*", "ec2:RunInstances", "iam:PassRole" ]
+                Resource: "*"
+  BuildBotKey:
+    # The secret is never shown or stored anywhere you can read it. The key exists only to be found.
+    Type: AWS::IAM::AccessKey
+    Properties:
+      UserName: !Ref BuildBot
+  Admins:
+    Type: AWS::IAM::Group
+    Properties:
+      GroupName: lab-admins
+      ManagedPolicyArns: [ arn:aws:iam::aws:policy/AdministratorAccess ]
+  Dana:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: lab-dana
+      Groups: [ !Ref Admins ]
+      Tags: [{ Key: lab, Value: steampipe-discovery }]
+
+  # Agent roles
+  PatchAgentRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: lab-patch-agent
+      Description: Role for the patch agent. Far broader than the agent needs.
+      Tags: [{ Key: lab, Value: steampipe-discovery }, { Key: workload, Value: ai-agent }]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: [ lambda.amazonaws.com, bedrock.amazonaws.com ] }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: agent-tools
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [ "ssm:SendCommand", "ssm:GetCommandInvocation", "ec2:Describe*", "iam:PassRole", "bedrock:*" ]
+                Resource: "*"
+
+  # A server, open to the internet and behind on patches
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: lab-patch-target
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns: [ arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore ]
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [ !Ref ServerRole ]
+  OpenToTheWorld:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: lab-open-ssh
+      GroupDescription: SSH from anywhere. The server has no key pair, so nobody can actually log in.
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: 0.0.0.0/0 }
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref ServerImage
+      InstanceType: t4g.micro
+      IamInstanceProfile: !Ref ServerProfile
+      SecurityGroupIds: [ !GetAtt OpenToTheWorld.GroupId ]
+      MetadataOptions: { HttpTokens: optional }
+      Tags: [{ Key: Name, Value: lab-patch-target }, { Key: lab, Value: steampipe-discovery }]
+
+Outputs:
+  ServerId:
+    Value: !Ref Server
