@@ -1,0 +1,181 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Copies 3.5 years of public CloudTrail logs from flaws.cloud into your own bucket and sets up
+  Amazon Athena to search them.
+
+Parameters:
+  DatasetBucket:
+    Type: String
+    Default: securing-the-cloud-lab-datasets-us-west-2
+    Description: The course bucket that holds the logs. Leave this as it is.
+  DatasetPrefix:
+    Type: String
+    Default: flaws-cloudtrail/
+    Description: The folder in that bucket. Leave this as it is.
+
+Rules:
+  UseOregon:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', us-west-2]
+        AssertDescription: Deploy this stack in Oregon (us-west-2), where the logs are.
+
+Resources:
+  LogBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'cloudtrail-athena-${AWS::AccountId}-${AWS::Region}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  CopyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: copy-logs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadTheCourseLogs
+                Effect: Allow
+                Action: [s3:GetObject, s3:ListBucket]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::${DatasetBucket}'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${DatasetBucket}/${DatasetPrefix}*'
+              - Sid: WriteItsOwnLog
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt CopyLog.Arn
+              - Sid: FillAndEmptyYourBucket
+                Effect: Allow
+                Action: [s3:PutObject, s3:DeleteObject, s3:ListBucket]
+                Resource:
+                  - !GetAtt LogBucket.Arn
+                  - !Sub '${LogBucket.Arn}/*'
+
+  CopyLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 7
+
+  CopyFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Copies the course logs in when the stack is created, and empties the bucket when it is deleted
+      Runtime: python3.13
+      Handler: index.handler
+      Role: !GetAtt CopyRole.Arn
+      Timeout: 300
+      MemorySize: 256
+      LoggingConfig:
+        LogGroup: !Ref CopyLog
+      Code:
+        ZipFile: |
+          import boto3
+          import cfnresponse
+          from concurrent.futures import ThreadPoolExecutor
+
+          s3 = boto3.client('s3')
+
+          def keys(bucket, prefix='', **extra):
+              pages = s3.get_paginator('list_objects_v2').paginate(Bucket=bucket, Prefix=prefix, **extra)
+              return [o['Key'] for page in pages for o in page.get('Contents', [])]
+
+          def handler(event, context):
+              p = event['ResourceProperties']
+              try:
+                  if event['RequestType'] == 'Delete':
+                      for key in keys(p['Target']):
+                          s3.delete_object(Bucket=p['Target'], Key=key)
+                      return cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, 'logs')
+                  found = [k for k in keys(p['Source'], p['Prefix'], RequestPayer='requester') if k.endswith('.gz')]
+                  if not found:
+                      raise RuntimeError('The course bucket has no logs in it')
+                  def copy(key):
+                      s3.copy_object(Bucket=p['Target'], Key='logs/' + key.split('/')[-1],
+                                     CopySource={'Bucket': p['Source'], 'Key': key}, RequestPayer='requester')
+                  with ThreadPoolExecutor(10) as pool:
+                      list(pool.map(copy, found))
+                  cfnresponse.send(event, context, cfnresponse.SUCCESS, {'Files': len(found)}, 'logs')
+              except Exception as error:
+                  print(error)
+                  cfnresponse.send(event, context, cfnresponse.FAILED, {}, 'logs', reason=str(error))
+
+  Logs:
+    Type: Custom::CopyLogs
+    Properties:
+      ServiceToken: !GetAtt CopyFunction.Arn
+      ServiceTimeout: 330
+      Source: !Ref DatasetBucket
+      Prefix: !Ref DatasetPrefix
+      Target: !Ref LogBucket
+
+  Workgroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: cloudtrail-lab
+      Description: Every query here stops at 1 GB, so a mistake costs less than a cent
+      RecursiveDeleteOption: true
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        PublishCloudWatchMetricsEnabled: false
+        BytesScannedCutoffPerQuery: 1073741824
+        ResultConfiguration:
+          OutputLocation: !Sub 's3://${LogBucket}/results/'
+
+  Database:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: cloudtrail_lab
+
+  EventsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: events
+        TableType: EXTERNAL_TABLE
+        Parameters: { EXTERNAL: 'TRUE' }
+        StorageDescriptor:
+          Location: !Sub 's3://${LogBucket}/logs/'
+          InputFormat: com.amazon.emr.cloudtrail.CloudTrailInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.apache.hive.hcatalog.data.JsonSerDe
+          Columns:
+            - { Name: eventversion, Type: string }
+            - Name: useridentity
+              Type: 'struct<type:string,principalid:string,arn:string,accountid:string,invokedby:string,accesskeyid:string,username:string,sessioncontext:struct<attributes:struct<mfaauthenticated:string,creationdate:string>,sessionissuer:struct<type:string,principalid:string,arn:string,accountid:string,username:string>>>'
+            - { Name: eventtime, Type: string }
+            - { Name: eventsource, Type: string }
+            - { Name: eventname, Type: string }
+            - { Name: awsregion, Type: string }
+            - { Name: sourceipaddress, Type: string }
+            - { Name: useragent, Type: string }
+            - { Name: errorcode, Type: string }
+            - { Name: errormessage, Type: string }
+            - { Name: requestparameters, Type: string }
+            - { Name: responseelements, Type: string }
+            - { Name: eventid, Type: string }
+            - { Name: readonly, Type: string }
+            - { Name: eventtype, Type: string }
+            - { Name: recipientaccountid, Type: string }
+
+Outputs:
+  FilesCopied:
+    Description: How many log files are in your bucket
+    Value: !GetAtt Logs.Files
+  Bucket:
+    Description: Your copy of the logs, and your query results
+    Value: !Ref LogBucket

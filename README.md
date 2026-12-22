@@ -19,6 +19,7 @@ Securing the Cloud Foundations. New students can start here too.
 ## Labs
 
 - [CloudTrail logging with CloudWatch](cloudtrail-logging/): record API calls and search them with SQL
+- [Investigate CloudTrail logs with Athena](cloudtrail-athena/): find an attack in 3.5 years of real logs
 
 ## How these labs work
 
