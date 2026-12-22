@@ -13,8 +13,7 @@ if [[ ! -f "queries/$name.sql" ]]; then
     exit 1
 fi
 
-account=$(aws sts get-caller-identity --query Account --output text)
-query=$(sed "s|BUCKET|cloudtrail-athena-$account-$AWS_REGION|g" "queries/$name.sql")
+query=$(<"queries/$name.sql")
 echo "$query"
 echo
 

@@ -30,7 +30,7 @@ large volumes.
 In AWS CloudShell, signed in with an administrator role, in **us-west-2 (Oregon)**:
 
 ```bash
-./deploy.sh            # about a minute
+./deploy.sh            # about two minutes
 ./query.sh             # lists the queries
 ./query.sh overview    # runs one, and shows what it cost
 ```
