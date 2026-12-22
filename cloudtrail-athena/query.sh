@@ -32,4 +32,6 @@ aws athena get-query-results --query-execution-id "$id" --max-items 51 --output 
     | jq -r '.ResultSet.Rows[] | [.Data[] | .VarCharValue // "-"] | @tsv' | column -t -s $'\t'
 echo
 # Athena charges $5 for each TB it reads in us-west-2, and at least 10 MB for each query.
-jq -r '.Statistics | "Read \(.DataScannedInBytes / 1e6 * 10 | round / 10) MB in \(.EngineExecutionTimeInMillis / 100 | round / 10) seconds. Cost: about $\([.DataScannedInBytes, 1e7] | max * 5 / 1e12 * 1e6 | round / 1e6)"' <<<"$run"
+jq -r '.Statistics | "\(.DataScannedInBytes) \(.EngineExecutionTimeInMillis)"' <<<"$run" | awk '{
+    mb = $1 / 1e6; cost = ($1 > 1e7 ? $1 : 1e7) * 5 / 1e12
+    printf "Read %s in %.1f seconds. Cost: about $%.5f\n", (mb < 0.1 ? "less than 0.1 MB" : sprintf("%.1f MB", mb)), $2 / 1000, cost }'
