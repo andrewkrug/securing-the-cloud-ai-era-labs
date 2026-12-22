@@ -21,8 +21,4 @@ if [[ -z "$name" || -z "$file" ]]; then
 fi
 cat "$file"
 echo
-# The credential report is made on request. Ask for a fresh one before a query that reads it.
-if grep -q aws_iam_credential_report "$file"; then
-    until [[ $(aws iam generate-credential-report --query State --output text) == COMPLETE ]]; do sleep 2; done
-fi
 "$steampipe" query "$file"
