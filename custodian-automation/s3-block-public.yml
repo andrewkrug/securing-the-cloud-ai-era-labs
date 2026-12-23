@@ -1,0 +1,26 @@
+# Turn S3 Block Public Access back on for lab buckets that have it off.
+#
+# Runs as a Lambda function once an hour (mode: periodic). The filters keep it to
+# buckets named custodian-lab-* so it can't touch anything else in your account,
+# and a person can exempt a bucket on purpose by tagging it public-ok.
+# In a real account you would drop the name filter and keep the tag exception.
+policies:
+  - name: s3-lab-block-public-access
+    resource: aws.s3
+    description: Turn Block Public Access back on for lab buckets unless they are tagged public-ok.
+    mode:
+      type: periodic
+      schedule: "rate(1 hour)"
+      role: arn:aws:iam::{account_id}:role/custodian-lab-role
+      timeout: 120
+    filters:
+      - type: value
+        key: Name
+        op: glob
+        value: "custodian-lab-*"
+      - "tag:public-ok": absent
+      # Matches when any of the four Block Public Access settings is off.
+      - type: check-public-block
+    actions:
+      # Turns all four settings on.
+      - type: set-public-block
