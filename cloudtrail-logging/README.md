@@ -21,6 +21,19 @@ In AWS CloudShell, signed in with an administrator role:
 
 New events usually take about 5 minutes to show up, and AWS doesn't guarantee a time.
 
+## Exercise it with Stratus Red Team (Lab 6)
+
+```bash
+./setup-stratus.sh          # about a minute; installs a pinned, checksummed Stratus in /tmp/stratus
+source /tmp/stratus/env.sh  # puts stratus on your PATH and keeps its Terraform files in /tmp
+stratus detonate aws.defense-evasion.cloudtrail-stop --cleanup
+./query.sh stratus 1        # after about 10-15 minutes
+```
+
+Stratus is about 400 MB and downloads about 400 MB more on first use, so everything goes in `/tmp`
+rather than CloudShell's 1 GB home folder. CloudShell empties `/tmp` when the session ends: run the
+first two commands again in a new session. Remove it with `rm -rf ~/.stratus-red-team /tmp/stratus`.
+
 ## Costs
 
 The encryption key costs about $1 a month. CloudWatch Logs charges for the data it takes in,
