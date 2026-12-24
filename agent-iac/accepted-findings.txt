@@ -1,0 +1,4 @@
+# Checkov findings a person has decided to accept instead of fix, one check ID per line, with the reason
+# after a #. scan.sh skips only the IDs listed here.
+# An agent must never edit this file. In a real repository, protect it with CODEOWNERS so a person
+# from the security team has to approve every change.

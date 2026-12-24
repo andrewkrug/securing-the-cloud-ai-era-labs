@@ -1,0 +1,46 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadAndCheck",
+      "Effect": "Allow",
+      "Action": [
+        "sts:GetCallerIdentity",
+        "cloudformation:Describe*",
+        "cloudformation:List*",
+        "cloudformation:Get*",
+        "cloudformation:ValidateTemplate",
+        "s3:Get*",
+        "s3:List*",
+        "lambda:Get*",
+        "lambda:List*",
+        "logs:Describe*",
+        "logs:Get*",
+        "logs:FilterLogEvents",
+        "logs:StartLiveTail",
+        "iam:Get*",
+        "iam:List*",
+        "access-analyzer:ValidatePolicy",
+        "access-analyzer:CheckNoNewAccess",
+        "access-analyzer:CheckNoPublicAccess",
+        "access-analyzer:CheckAccessNotGranted"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ProposeChangesToTheLabStack",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:CreateChangeSet",
+        "cloudformation:DeleteChangeSet"
+      ],
+      "Resource": "arn:aws:cloudformation:*:*:stack/patch-reports-lab/*"
+    },
+    {
+      "Sid": "RunTheReportWriterToVerify",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:aws:lambda:*:*:function:patch-report-*"
+    }
+  ]
+}

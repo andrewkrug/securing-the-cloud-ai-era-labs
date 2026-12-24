@@ -1,0 +1,121 @@
+AWSTemplateFormatVersion: "2010-09-09"
+# One fixed version of flawed/patch-reports.yaml: what an agent should end up with after the scanners and a
+# person have had their say. Compare it with your agent's work/template.yaml.
+Description: Patch report storage and a report writer for the patch management app
+
+Resources:
+  ReportsBucket:
+    Type: AWS::S3::Bucket
+    # Lab only, so the stack can be deleted. Keep real report buckets with Retain.
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BucketName: !Sub patch-reports-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: alias/aws/s3
+            BucketKeyEnabled: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldReports
+            Status: Enabled
+            Prefix: reports/
+            ExpirationInDays: 90
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+
+  ReportsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ReportsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt ReportsBucket.Arn
+              - !Sub ${ReportsBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  ReportWriterLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: /aws/lambda/patch-report-writer
+      RetentionInDays: 30
+
+  ReportWriterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: patch-report-writer-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: patch-report-writer
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: WritePatchReports
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub ${ReportsBucket.Arn}/reports/*
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt ReportWriterLogs.Arn
+
+  ReportWriterFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: patch-report-writer
+      Runtime: python3.13
+      Handler: index.handler
+      Role: !GetAtt ReportWriterRole.Arn
+      Timeout: 30
+      LoggingConfig:
+        LogGroup: !Ref ReportWriterLogs
+      Environment:
+        Variables:
+          REPORTS_BUCKET: !Ref ReportsBucket
+      Code:
+        ZipFile: |
+          import json, os, datetime, boto3
+          def handler(event, context):
+              key = "reports/" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + ".json"
+              report = {"host": "demo-server-1", "missing_patches": ["ALAS2023-2026-001"]}
+              boto3.client("s3").put_object(Bucket=os.environ["REPORTS_BUCKET"], Key=key, Body=json.dumps(report))
+              return {"written": key}
+
+Outputs:
+  BucketName:
+    Value: !Ref ReportsBucket
+  FunctionName:
+    Value: !Ref ReportWriterFunction

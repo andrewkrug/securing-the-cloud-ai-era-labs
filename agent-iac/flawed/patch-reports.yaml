@@ -1,0 +1,83 @@
+AWSTemplateFormatVersion: "2010-09-09"
+# What an AI coding agent might write for the prompt in prompts/write.md.
+# It is flawed on purpose. Scan it; do not deploy it.
+Description: Patch report storage and a report writer for the patch management app
+
+Resources:
+  ReportsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub patch-reports-${AWS::AccountId}-${AWS::Region}
+      # Let the dashboard read reports straight from S3.
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false
+        BlockPublicPolicy: false
+        IgnorePublicAcls: false
+        RestrictPublicBuckets: false
+
+  ReportsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ReportsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DashboardRead
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource: !Sub ${ReportsBucket.Arn}/*
+
+  ReportWriterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: patch-report-writer-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: patch-report-writer
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:*
+                Resource: "*"
+              - Effect: Allow
+                Action: logs:*
+                Resource: "*"
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: "*"
+
+  ReportWriterFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: patch-report-writer
+      Runtime: python3.9
+      Handler: index.handler
+      Role: !GetAtt ReportWriterRole.Arn
+      Timeout: 30
+      Environment:
+        Variables:
+          REPORTS_BUCKET: !Ref ReportsBucket
+          AWS_ACCESS_KEY: AKIAIOSFODNN7EXAMPLE
+          AWS_SECRET: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+      Code:
+        ZipFile: |
+          import json, os, datetime, boto3
+          def handler(event, context):
+              key = "reports/" + datetime.datetime.utcnow().strftime("%Y%m%dT%H%M%SZ") + ".json"
+              report = {"host": "demo-server-1", "missing_patches": ["ALAS2023-2026-001"]}
+              boto3.client("s3").put_object(Bucket=os.environ["REPORTS_BUCKET"], Key=key, Body=json.dumps(report))
+              return {"written": key}
+
+Outputs:
+  BucketName:
+    Value: !Ref ReportsBucket
+  DashboardUrl:
+    Value: !Sub https://${ReportsBucket.RegionalDomainName}/reports/

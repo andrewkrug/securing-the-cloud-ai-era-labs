@@ -22,6 +22,7 @@ Securing the Cloud Foundations. New students can start here too.
 - [Investigate CloudTrail logs with Athena](cloudtrail-athena/): find an attack in 3.5 years of real logs
 - [Discover exposure with Steampipe](steampipe-discovery/): ask your account in SQL what is exposed, then decide what to fix first
 - [Security automation with Cloud Custodian](custodian-automation/): deploy a scheduled policy that turns S3 Block Public Access back on
+- [An AI coding agent writes the infrastructure](agent-iac/): your agent writes CloudFormation, open source scanners and Access Analyzer gate it, and a person ships it
 - [Day 1 readiness check](readiness-check/): find out in fifteen minutes whether you can skip the set-up labs
 
 ## How these labs work
