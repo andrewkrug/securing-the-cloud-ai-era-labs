@@ -54,8 +54,12 @@ def run_agent(model, step, system, user, tools, max_turns=12):
         messages.append({k: v for k, v in reply.items() if v or k == "content"})
         if not reply["tool_calls"]:
             if not has_finish:
-                result.final = result.text = (reply["content"] or "").strip()
-                return result
+                text = (reply["content"] or "").strip()
+                if text or turn == max_turns:
+                    result.final = result.text = text
+                    return result
+                messages.append({"role": "user", "content": "Your answer was empty. Write it now, as plain text."})
+                continue
             messages.append({"role": "user", "content": "Finish by calling the finish tool for this step."})
             continue
         for call in reply["tool_calls"]:
@@ -81,6 +85,12 @@ def _call_tool(tool, name, raw_args, step, result):
         except ValueError as e:
             sp["status"] = "bad_arguments"
             return f"Your arguments were not valid JSON: {e}", None
+        params = inspect.signature(tool.fn).parameters
+        if not any(p.kind == p.VAR_KEYWORD for p in params.values()):
+            extra = sorted(set(args) - set(params))
+            if extra:  # small models often add arguments a tool doesn't take; drop them, and say so
+                sp["dropped_args"] = extra
+                args = {k: v for k, v in args.items() if k in params}
         try:
             inspect.signature(tool.fn).bind(**args)
         except TypeError as e:

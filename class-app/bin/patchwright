@@ -18,6 +18,7 @@ Set PATCHWRIGHT_URL (default http://localhost:8080) if the tunnel uses another p
 Standard library only, so it runs in CloudShell as it is.
 """
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -44,6 +45,8 @@ def call(method, path, body=None):
         sys.exit(f"Error {e.code}: {detail}")
     except urllib.error.URLError as e:
         sys.exit(f"Can't reach the app at {URL} ({e.reason}). Is ./tunnel.sh running?")
+    except (ConnectionError, http.client.HTTPException, TimeoutError) as e:
+        sys.exit(f"The connection to {URL} dropped ({type(e).__name__}). If the tunnel just opened, try again; if the app was redeployed, restart ./tunnel.sh.")
 
 
 def wait(run_id):
@@ -68,7 +71,8 @@ def show(run):
         print("\n1. Collect")
         for sid, m in run["missing"].items():
             exploited = sum(a.get("known_exploited", False) for a in m["advisories"])
-            print(f"  {n(sid)}: release {m['release']}, {len(m['advisories'])} advisories missing, {exploited} known exploited")
+            aside = f", {len(m['set_aside'])} for the SSM agent set aside" if m.get("set_aside") else ""
+            print(f"  {n(sid)}: release {m['release']}, {len(m['advisories'])} advisories missing, {exploited} known exploited{aside}")
     if run.get("triage"):
         print(f"\n2. Triage\n  {run['triage']['summary']}")
         for i, t in enumerate(run["triage"]["ranking"], 1):

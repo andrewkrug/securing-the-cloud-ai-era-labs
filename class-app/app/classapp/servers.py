@@ -177,9 +177,14 @@ def patch_script(advisory_ids):
 def verify_script(advisory_ids, role):
     check_ids(advisory_ids=advisory_ids)
     pattern = "|".join(advisory_ids) or "NONE"
+    # A kernel is installed next to the old one, not over it, so dnf still lists its advisory as
+    # available until the old kernel is removed. Count an advisory as missing only if dnf does not also
+    # list it as installed.
+    rel = settings.target_release
     lines = [
-        f"missing=$(dnf -q updateinfo list --security --releasever={settings.target_release} 2>/dev/null"
-        f" | awk '{{print $1}}' | sort -u | grep -xE '{pattern}' | xargs)",
+        f"dnf -q updateinfo list --security --releasever={rel} 2>/dev/null | awk '{{print $1}}' | sort -u > /tmp/available",
+        f"dnf -q updateinfo list --security --installed --releasever={rel} 2>/dev/null | awk '{{print $1}}' | sort -u > /tmp/installed",
+        f"missing=$(comm -23 /tmp/available /tmp/installed | grep -xE '{pattern}' | xargs)",
         "echo \"##still_missing $missing\"",
         "echo \"##system $(systemctl is-system-running 2>/dev/null)\"",
         "echo \"##failed_units $(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | xargs)\"",

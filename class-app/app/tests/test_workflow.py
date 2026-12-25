@@ -181,3 +181,34 @@ def test_undo_needs_a_patch():
     run = wf.start()
     with pytest.raises(ToolRejected):
         wf.undo(run["run_id"], WEB)
+
+
+def test_plan_with_advisory_objects_is_sent_back():
+    bad = call("save_draft_plan", summary="s", risk="", rollback="", waves=[
+        {"servers": [WORKER], "advisories": [{"advisory_id": A1}], "why": ""}])
+    wf, _ = make(FakeModel(script={"plan": [bad]}))
+    assert wf.start()["status"] == "awaiting_approval"
+
+
+def test_ssm_agent_advisories_are_set_aside():
+    class Ops(FakeOps):
+        def missing_patches(self, ids, step):
+            out = super().missing_patches(ids, step)
+            for m in out.values():
+                m["advisories"].append({"advisory_id": "ALAS2023-2026-3149", "severity": "critical", "packages": ["amazon-ssm-agent"]})
+            return out
+    wf, _ = make(ops=Ops())
+    run = wf.start()
+    m = run["missing"][WEB]
+    assert [a["advisory_id"] for a in m["set_aside"]] == ["ALAS2023-2026-3149"]
+    assert "ALAS2023-2026-3149" not in [a["advisory_id"] for a in m["advisories"]]
+
+
+def test_report_survives_extra_arguments_and_an_empty_answer():
+    model = FakeModel(script={"report": [call("read_run_history", run_id="x"), text(""), text("Report text.")]})
+    wf, _ = make(model)
+    run = wf.start()
+    wf.decide(run["run_id"], "approved", "Sam")
+    wf.patch_next_wave(run["run_id"])
+    run = wf.patch_next_wave(run["run_id"])
+    assert run["status"] == "done" and run["report"] == "Report text."

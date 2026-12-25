@@ -27,6 +27,13 @@ class Busy(Exception):
     pass
 
 
+def _ids(value, what):
+    """A list of ID strings from the model, or a rejection it can correct."""
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ToolRejected(f"{what} must be a list of ID strings, like [\"i-0abc...\"] or [\"ALAS2023-2026-1234\"].")
+    return value
+
+
 class Workflow:
     def __init__(self, store, model, ops=servers, cfg=settings, background=True):
         self.store, self.model, self.ops, self.cfg = store, model, ops, cfg
@@ -141,6 +148,9 @@ class Workflow:
                 raise RuntimeError(f"No running servers tagged {self.cfg.practice_tag}=true.")
             missing = self.ops.missing_patches([s["server_id"] for s in inventory], step="collect")
             for found in missing.values():
+                # Systems Manager updates its own agent, so those advisories are set aside, not planned.
+                found["set_aside"] = [a for a in found["advisories"] if set(a["packages"]) <= {"amazon-ssm-agent"}]
+                found["advisories"] = [a for a in found["advisories"] if a not in found["set_aside"]]
                 for a in found["advisories"]:
                     info = vulndata.advisory(a["advisory_id"])
                     a["cves"] = info.get("cves", [])
@@ -179,7 +189,9 @@ class Workflow:
                 raise ToolRejected(f"Rank at most {MAX_RANKED} advisories.")
             clean = []
             for item in ranking:
-                aid, sids = item.get("advisory_id"), item.get("servers") or []
+                if not isinstance(item, dict):
+                    raise ToolRejected("Each ranking item is an object with advisory_id, servers, priority and reason.")
+                aid, sids = item.get("advisory_id"), _ids(item.get("servers") or [], "servers")
                 if item.get("priority") not in PRIORITIES:
                     raise ToolRejected(f"{aid}: priority must be one of {PRIORITIES}.")
                 if not sids:
@@ -223,11 +235,13 @@ class Workflow:
         def save_draft_plan(summary, waves, risk, rollback):
             if not isinstance(waves, list) or not waves:
                 raise ToolRejected("waves must be a non-empty list.")
-            if len(waves[0].get("servers") or []) != 1:
+            if not isinstance(waves[0], dict) or len(waves[0].get("servers") or []) != 1:
                 raise ToolRejected("The first wave must be exactly one server, so it can be checked before the rest.")
             seen, clean = set(), []
             for n, w in enumerate(waves, 1):
-                sids, aids = w.get("servers") or [], w.get("advisories") or []
+                if not isinstance(w, dict):
+                    raise ToolRejected(f"Wave {n} must be an object with servers, advisories and why.")
+                sids, aids = _ids(w.get("servers") or [], f"Wave {n} servers"), _ids(w.get("advisories") or [], f"Wave {n} advisories")
                 if not sids or not aids:
                     raise ToolRejected(f"Wave {n} needs servers and advisories.")
                 if len(aids) > MAX_PER_WAVE:
@@ -286,6 +300,8 @@ class Workflow:
         missing = run["missing"]
 
         def patch_server(server_id, advisory_ids):
+            _ids([server_id], "server_id")
+            _ids(advisory_ids, "advisory_ids")
             try:
                 servers.check_ids([server_id], advisory_ids)
             except servers.ServerError as e:
@@ -387,7 +403,7 @@ class Workflow:
                   "short plain-text report: what was patched where, who approved it, whether each server is healthy, anything "
                   "that needs a person (a reboot, a failed check), and what is still unpatched. No more than 200 words.")
         with self._step(run, "report") as sp:
-            result = run_agent(self.model, "report", system, f"Write the report for run {run['run_id']}.", tools, max_turns=4)
+            result = run_agent(self.model, "report", system, f"Write the report for run {run['run_id']}.", tools, max_turns=6)
             fresh = self._get(run["run_id"])
             fresh["report"] = result.text
             self.store.put_run(fresh)
