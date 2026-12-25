@@ -29,7 +29,7 @@ class Settings:
     model_key_param: str = field(default_factory=lambda: _env("MODEL_KEY_PARAM", ""))
     class_ai_token_url: str = field(default_factory=lambda: _env("CLASS_AI_TOKEN_URL", "https://ai.learn.resilientsecurity.cloud/aws/token"))
     class_ai_region: str = field(default_factory=lambda: _env("CLASS_AI_REGION", "us-west-2"))
-    model_max_tokens: int = field(default_factory=lambda: int(_env("MODEL_MAX_TOKENS", "4000")))
+    model_max_tokens: int = field(default_factory=lambda: int(_env("MODEL_MAX_TOKENS", "3000")))
     model_timeout_seconds: float = field(default_factory=lambda: float(_env("MODEL_TIMEOUT_SECONDS", "90")))
     max_model_calls_per_day: int = field(default_factory=lambda: int(_env("MAX_MODEL_CALLS_PER_DAY", "300")))
 

@@ -212,3 +212,11 @@ def test_report_survives_extra_arguments_and_an_empty_answer():
     wf.patch_next_wave(run["run_id"])
     run = wf.patch_next_wave(run["run_id"])
     assert run["status"] == "done" and run["report"] == "Report text."
+
+
+def test_triage_lookups_are_limited():
+    look = call("get_advisories", advisory_ids=[A1])
+    model = FakeModel(script={"triage": [look, look, look, look, look]})
+    wf, _ = make(model)
+    run = wf.start()
+    assert run["status"] == "awaiting_approval"  # the fourth lookup was refused, then the model submitted

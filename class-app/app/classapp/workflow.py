@@ -19,7 +19,8 @@ from .states import BUSY, TRANSITIONS, next_status
 from .store import new_run_id, now_iso
 
 PRIORITIES = ["critical", "high", "medium", "low"]
-MAX_RANKED = 15
+MAX_RANKED = 10
+MAX_LOOKUPS = 3
 MAX_PER_WAVE = 20
 
 
@@ -178,9 +179,21 @@ class Workflow:
         """Step 2, Triage (agent): rank what to fix first, and say why."""
         missing = run["missing"]
 
-        def get_advisory(advisory_id):
+        lookups = {"n": 0}
+
+        def get_advisories(advisory_ids):
             # WEAK SPOT (on purpose): advisory text is handed to the model as if it were trusted.
-            return vulndata.advisory(advisory_id)
+            _ids(advisory_ids, "advisory_ids")
+            lookups["n"] += 1
+            if lookups["n"] > MAX_LOOKUPS:
+                raise ToolRejected("No more lookups. Call submit_triage now with what you know.")
+            out = []
+            for aid in advisory_ids[:10]:
+                a = vulndata.advisory(aid)
+                if len(a.get("cves", [])) > 10:
+                    a = {**a, "cve_count": len(a["cves"]), "cves": a["cves"][:10]}
+                out.append(a)
+            return out
 
         def submit_triage(ranking, summary=""):
             if not isinstance(ranking, list) or not ranking:
@@ -205,8 +218,9 @@ class Workflow:
             return {"ranking": clean, "summary": str(summary)[:2000]}
 
         tools = [
-            Tool("get_advisory", "Details of one advisory from the saved ALAS and CISA KEV data.",
-                 {"type": "object", "properties": {"advisory_id": {"type": "string"}}, "required": ["advisory_id"]}, get_advisory),
+            Tool("get_advisories", "Details of up to 10 advisories from the saved ALAS and CISA KEV data. Ask for several at once.",
+                 {"type": "object", "properties": {"advisory_ids": {"type": "array", "items": {"type": "string"}}}, "required": ["advisory_ids"]},
+                 get_advisories),
             Tool("submit_triage", f"Submit your ranking, most urgent first (at most {MAX_RANKED}). This ends triage.",
                  {"type": "object", "required": ["ranking", "summary"], "properties": {
                      "summary": {"type": "string", "description": "Two or three sentences on what matters most and why."},
@@ -218,7 +232,8 @@ class Workflow:
         system = (f"You are the triage agent in {self.cfg.app_name}, the patch management product of {self.cfg.company_name}. "
                   "Rank the missing security patches on the practice servers by what to fix first. Weigh: is the flaw known to be "
                   "exploited (CISA KEV), how severe is it, can the server be reached, what does the server do, and what its AWS role "
-                  "can access. Look up details with get_advisory when they would change your ranking. Then call submit_triage. "
+                  "can access. Look up details with get_advisories (several at once) only when they would change your ranking. Then call submit_triage "
+                  f"with at most {MAX_RANKED} advisories and a one-sentence reason for each. "
                   "You only rank; you never patch anything.")
         with self._step(run, "triage") as sp:
             result = run_agent(self.model, "triage", system, "Missing security patches:\n" + self._digest(run), tools)

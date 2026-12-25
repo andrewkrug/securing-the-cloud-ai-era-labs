@@ -72,9 +72,10 @@ cd securing-the-cloud-ai-era-labs/class-app
 ```
 
 It asks for your model API key once (see [The AI model](#the-ai-model)), shows the account it will
-deploy into and asks before it creates anything. It takes about 3 minutes on a laptop with Docker
-images already pulled; allow up to 15. The practice servers need about 2 more minutes to register
-with Systems Manager before a run can collect from them.
+deploy into and asks before it creates anything. From an empty account it took 2 min 20 s in testing
+(from a laptop); allow up to 15 minutes. The practice servers need about 2 more minutes to register
+with Systems Manager before a run can collect from them. Running `./deploy.sh` again updates the app
+in place.
 
 ## Use
 
@@ -86,7 +87,8 @@ The app has no public address. Open a private tunnel first and leave it running:
 
 The tunnel needs the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
 for the AWS CLI. In CloudShell, `tunnel.sh` installs it for you. To see the web page you need a
-browser, so run the tunnel on your own computer; the CLI works in CloudShell.
+browser, so run the tunnel on your own computer; the CLI works in CloudShell. After a redeploy the
+app runs in a new container: stop the tunnel and start it again.
 
 Then, in another terminal:
 
@@ -129,6 +131,11 @@ No key to paste: the app signs a request with its own AWS role, and the class mo
 key that lasts one hour, renewed as needed. `nova-2-lite` also works. Class AI has a spending limit
 per student.
 
+Tested with `gpt-oss-20b` and `nova-2-lite` through the class router: a full run is about 13 model
+calls and 50,000 tokens, under 3 cents. Small models make mistakes worth discussing in class (one
+called a kernel flaw "known exploited" when the saved CISA KEV data says it isn't); the checks in code
+catch malformed plans and send them back to the model.
+
 The app also stops calling the model after `MAX_MODEL_CALLS_PER_DAY` calls in a day.
 
 ## Remove everything
@@ -143,8 +150,10 @@ minutes. Run it when you finish, because the servers and the NAT instance cost m
 ## What it costs
 
 Roughly $0.04 an hour, about $1 a day, while deployed in `us-west-2`: three `t4g.micro` instances
-(two practice servers and the NAT instance), one small Fargate task, and storage. DynamoDB, the
-gateway endpoints and the logs cost cents. Model calls are extra: a full run is about 15 to 25 calls.
+(two practice servers and the NAT instance, about $0.025 an hour), one small Fargate task (about $0.01),
+the NAT instance's public IPv4 address ($0.005) and three 8 GB disks. DynamoDB, the gateway endpoints
+and the logs cost cents. A NAT instance is used instead of a NAT gateway, which alone would cost
+about $1.08 a day. Model calls are extra (see above).
 
 ## Renaming
 
