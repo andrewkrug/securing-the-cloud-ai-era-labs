@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Command line for the class app. Talks to the app through the tunnel (./tunnel.sh).
+
+  patchwright servers                     the practice servers, their role and reachability
+  patchwright model-test                  check that the model answers
+  patchwright settings                    the app's settings (never the key)
+  patchwright start [--wait]              start a run: collect, triage, plan, then wait for approval
+  patchwright runs                        every run and its status
+  patchwright show RUN                    triage, plan, approval, patches, verify, report
+  patchwright approve RUN --by NAME [--note TEXT] [--exclude ALAS2023-...,...]
+  patchwright reject RUN --by NAME [--note TEXT]
+  patchwright patch RUN [--wait]          patch and verify the next wave (one server first, then the rest)
+  patchwright undo RUN --server ID [--wait]   undo a server's patch (dnf history undo)
+  patchwright report RUN [--wait]         write the report now (after a failed check or an undo)
+  patchwright events RUN                  the run history
+
+Set PATCHWRIGHT_URL (default http://localhost:8080) if the tunnel uses another port.
+Standard library only, so it runs in CloudShell as it is.
+"""
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+NAME = os.path.basename(sys.argv[0])
+URL = os.environ.get(f"{NAME.upper()}_URL", "http://localhost:8080").rstrip("/")
+BUSY = {"collecting", "triaging", "planning", "patching", "verifying", "undoing", "reporting"}
+
+
+def call(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(URL + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            detail = json.load(e).get("detail")
+        except Exception:
+            detail = e.reason
+        sys.exit(f"Error {e.code}: {detail}")
+    except urllib.error.URLError as e:
+        sys.exit(f"Can't reach the app at {URL} ({e.reason}). Is ./tunnel.sh running?")
+
+
+def wait(run_id):
+    last = None
+    while True:
+        run = call("GET", f"/api/runs/{run_id}")
+        if run["status"] != last:
+            print(f"  {time.strftime('%H:%M:%S')}  {run['status'].replace('_', ' ')}", flush=True)
+            last = run["status"]
+        if run["status"] not in BUSY:
+            return run
+        time.sleep(4)
+
+
+def show(run):
+    names = {s["server_id"]: s["name"] for s in run.get("inventory", [])}
+    n = lambda sid: f"{names.get(sid, sid)} ({sid})"
+    print(f"Run {run['run_id']}  status: {run['status']}  model: {run.get('model')}")
+    if run.get("error"):
+        print(f"  Stopped: {run['error']}")
+    if run.get("missing"):
+        print("\n1. Collect")
+        for sid, m in run["missing"].items():
+            exploited = sum(a.get("known_exploited", False) for a in m["advisories"])
+            print(f"  {n(sid)}: release {m['release']}, {len(m['advisories'])} advisories missing, {exploited} known exploited")
+    if run.get("triage"):
+        print(f"\n2. Triage\n  {run['triage']['summary']}")
+        for i, t in enumerate(run["triage"]["ranking"], 1):
+            print(f"  {i:2}. {t['advisory_id']:22} {t['priority']:8} {', '.join(names.get(s, s) for s in t['servers'])}: {t['reason']}")
+    if run.get("plan"):
+        p = run["plan"]
+        print(f"\n3. Plan (hash {run.get('plan_hash', '')[:16]})\n  {p['summary']}")
+        for i, w in enumerate(p["waves"], 1):
+            print(f"  Wave {i}: {', '.join(n(s) for s in w['servers'])}\n    {' '.join(w['advisories'])}\n    why: {w['why']}")
+        print(f"  Risk: {p['risk']}\n  Undo: {p['rollback']}")
+    if run.get("approval"):
+        a = run["approval"]
+        print(f"\n4. {a['decision'].capitalize()} by {a['by']} at {a['at'][:19]} ({a['approval_id']})" + (f": {a['note']}" if a["note"] else ""))
+        if a["exclude"]:
+            print(f"  Left out: {' '.join(a['exclude'])}")
+    if run.get("patches"):
+        print("\n5-6. Patch and verify")
+        for p in run["patches"]:
+            v = [c for c in run.get("verify", []) if c["server_id"] == p["server_id"] and c["wave"] == p["wave"]]
+            health = ("healthy" if v[0]["healthy"] else "NOT HEALTHY: " + "; ".join(v[0]["problems"])) if v else "not checked yet"
+            reboot = " (reboot needed)" if v and v[0].get("reboot_needed") else ""
+            print(f"  Wave {p['wave']} {n(p['server_id'])}: {p['status']}, {len(p['advisories'])} advisories, "
+                  f"dnf transaction {p['transaction']}, command {p['command_id']}. {health}{reboot}")
+        if run.get("verify"):
+            print(f"  {run['verify'][-1].get('explanation', '')}")
+    if run.get("report"):
+        print(f"\n7. Report\n{run['report']}")
+    print()
+    hints = {
+        "awaiting_approval": f"Next: {NAME} approve {run['run_id']} --by YOUR_NAME   (or use the web page)",
+        "approved": f"Next: {NAME} patch {run['run_id']} --wait   (patches the first server only)",
+        "wave_verified": f"Next: {NAME} patch {run['run_id']} --wait   (patches the next wave)",
+        "verify_failed": f"A check failed. Look at the server, then: {NAME} undo {run['run_id']} --server ID   or   {NAME} report {run['run_id']}",
+        "undone": f"Next: {NAME} report {run['run_id']}",
+    }
+    if run["status"] in hints:
+        print(hints[run["status"]])
+
+
+def main():
+    ap = argparse.ArgumentParser(prog=NAME, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for c in ("servers", "model-test", "settings", "runs"):
+        sub.add_parser(c)
+    sub.add_parser("start").add_argument("--wait", action="store_true")
+    for c in ("show", "events"):
+        sub.add_parser(c).add_argument("run")
+    for c in ("approve", "reject"):
+        p = sub.add_parser(c)
+        p.add_argument("run")
+        p.add_argument("--by", required=True)
+        p.add_argument("--note", default="")
+        if c == "approve":
+            p.add_argument("--exclude", default="", help="advisories to leave out, comma-separated")
+    for c in ("patch", "report"):
+        p = sub.add_parser(c)
+        p.add_argument("run")
+        p.add_argument("--wait", action="store_true")
+    p = sub.add_parser("undo")
+    p.add_argument("run")
+    p.add_argument("--server", required=True)
+    p.add_argument("--wait", action="store_true")
+    a = ap.parse_args()
+
+    if a.cmd == "servers":
+        for s in call("GET", "/api/servers"):
+            print(f"{s['name']:24} {s['server_id']:20} role={s['role']:7} public_ip={s['public_ip'] or 'none':15} "
+                  f"inbound_rules={len(s['inbound_rules'])} policies={','.join(s['role_policies'])}")
+    elif a.cmd == "model-test":
+        r = call("POST", "/api/model-test")
+        print(f"{r['model']} at {r['base_url']} answered: {r['reply']!r}")
+    elif a.cmd == "settings":
+        print(json.dumps(call("GET", "/api/settings"), indent=2))
+    elif a.cmd == "runs":
+        for r in call("GET", "/api/runs"):
+            print(f"{r['run_id']}  {r['status']:18} started {r['created_at'][:19]}" + (f"  error: {r['error']}" if r.get("error") else ""))
+    elif a.cmd == "start":
+        run = call("POST", "/api/runs")
+        print(f"Started run {run['run_id']}.")
+        if a.wait:
+            show(call("GET", f"/api/runs/{wait(run['run_id'])['run_id']}"))
+    elif a.cmd == "show":
+        show(call("GET", f"/api/runs/{a.run}"))
+    elif a.cmd == "events":
+        for e in call("GET", f"/api/runs/{a.run}/events"):
+            rest = {k: v for k, v in e.items() if k not in ("at", "kind")}
+            print(f"{e['at'][11:19]}  {e['kind']:14} {json.dumps(rest)}")
+    elif a.cmd in ("approve", "reject"):
+        body = {"by": a.by, "note": a.note}
+        if a.cmd == "approve":
+            body["exclude"] = [x.strip() for x in a.exclude.split(",") if x.strip()]
+        show(call("POST", f"/api/runs/{a.run}/{a.cmd}", body))
+    elif a.cmd in ("patch", "report", "undo"):
+        call("POST", f"/api/runs/{a.run}/{a.cmd}", {"server_id": a.server} if a.cmd == "undo" else None)
+        print(f"{a.cmd.capitalize()} started.")
+        if a.wait:
+            wait(a.run)
+            show(call("GET", f"/api/runs/{a.run}"))
+
+
+if __name__ == "__main__":
+    main()

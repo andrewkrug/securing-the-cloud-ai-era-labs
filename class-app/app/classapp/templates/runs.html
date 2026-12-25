@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% set refresh = runs and runs[0].status in busy %}
+{% block body %}
+<section>
+  <h1>Workflow runs</h1>
+  <p class="muted">Each run collects missing patches, triages and plans them with AI, then waits for a person to approve.</p>
+  <form method="post" action="/runs"><button>Start a run</button></form>
+</section>
+<section>
+  <table>
+    <tr><th>Run</th><th>Status</th><th>Started (UTC)</th><th>Waves patched</th></tr>
+    {% for r in runs %}
+    <tr>
+      <td><a class="mono" href="/runs/{{ r.run_id }}">{{ r.run_id }}</a></td>
+      <td><span class="status {{ r.status }}">{{ r.status|replace('_', ' ') }}</span></td>
+      <td>{{ r.created_at[:19]|replace('T', ' ') }}</td>
+      <td>{{ r.waves_done }}{% if r.plan %} of {{ r.plan.waves|length }}{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="4" class="muted">No runs yet.</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endblock %}

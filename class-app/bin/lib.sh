@@ -1,0 +1,63 @@
+# Shared helpers for deploy.sh, destroy.sh and tunnel.sh. Source it after config.env.
+
+TOFU_VERSION=1.12.5
+# SHA-256 of the release zips, from tofu_1.12.5_SHA256SUMS on the v1.12.5 GitHub release. Pinned here,
+# not downloaded next to the binary, so a tampered release can't also supply a matching checksum.
+TOFU_SHA256_AMD64=dade9650e6b74fc7a8b986bd8717497d32f9e09cf82e479afef4977fa3085536
+TOFU_SHA256_ARM64=528f4eea63452bbddb30fa4f1780b57fac8d7676f9dda0f772e847bb62c1260a
+
+# Provider plugins are big. Keep them in /tmp, so CloudShell's 1 GB home folder stays free.
+# The state file stays in infra/, so destroy.sh still works after a CloudShell restart.
+export TF_DATA_DIR="${TMPDIR:-/tmp}/$APP_NAME-tofu"
+export TF_IN_AUTOMATION=1
+export AWS_REGION AWS_DEFAULT_REGION="$AWS_REGION"
+
+step() { echo; echo "==> $*"; }
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || { echo "Missing: $1. Install it, or use AWS CloudShell, which has it." >&2; exit 1; }
+}
+
+ensure_tofu() {
+  if command -v tofu >/dev/null 2>&1; then TOFU=tofu; return; fi
+  TOFU="${TMPDIR:-/tmp}/tofu-$TOFU_VERSION/tofu"
+  [ -x "$TOFU" ] && return
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64)  asset=linux_amd64; sum=$TOFU_SHA256_AMD64 ;;
+    Linux-aarch64) asset=linux_arm64; sum=$TOFU_SHA256_ARM64 ;;
+    *) echo "Install OpenTofu $TOFU_VERSION yourself: https://opentofu.org/docs/intro/install/" >&2; exit 1 ;;
+  esac
+  step "Downloading OpenTofu $TOFU_VERSION into ${TMPDIR:-/tmp}"
+  zip="${TMPDIR:-/tmp}/tofu_${TOFU_VERSION}_${asset}.zip"
+  curl -sSfL -o "$zip" "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_${asset}.zip"
+  echo "${sum}  ${zip}" | sha256sum -c - >/dev/null
+  mkdir -p "$(dirname "$TOFU")"
+  (cd "$(dirname "$TOFU")" && python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract('tofu')" "$zip")
+  chmod +x "$TOFU"
+  rm -f "$zip"
+}
+
+tf() { "$TOFU" -chdir="$HERE/infra" "$@"; }
+
+tofu_init() {
+  step "Preparing OpenTofu"
+  tf init -input=false -no-color >/dev/null
+}
+
+# Every setting comes from config.env, so deploy and destroy always agree.
+tofu_vars() {
+  TOFU_VARS=(-var "app_name=$APP_NAME" -var "company_name=$COMPANY_NAME" -var "region=$AWS_REGION"
+    -var "model_key_source=$MODEL_KEY_SOURCE" -var "model_base_url=$MODEL_BASE_URL" -var "model_name=$MODEL_NAME"
+    -var "max_model_calls_per_day=$MAX_MODEL_CALLS_PER_DAY" -var "server_ami_name=$SERVER_AMI_NAME"
+    -var "target_release=$TARGET_RELEASE" -var "server_instance_type=$SERVER_INSTANCE_TYPE")
+}
+
+tofu_apply() {
+  tofu_vars
+  tf apply -input=false -auto-approve -compact-warnings -no-color "${TOFU_VARS[@]}" "$@"
+}
+
+tofu_destroy() {
+  tofu_vars
+  tf destroy -input=false -auto-approve -compact-warnings -no-color "${TOFU_VARS[@]}" "$@"
+}

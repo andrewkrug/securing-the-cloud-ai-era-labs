@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% set refresh = run.status in busy %}
+{% block title %}Run {{ run.run_id }}{% endblock %}
+{% block body %}
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+{% if run.error %}<div class="error">The run stopped: {{ run.error }}</div>{% endif %}
+
+<section>
+  <h1>Run <span class="mono">{{ run.run_id }}</span> <span class="status {{ run.status }}">{{ run.status|replace('_', ' ') }}</span></h1>
+  <p class="muted">Model {{ run.model }} · patches checked against Amazon Linux {{ run.target_release }}{% if refresh %} · this page refreshes while the app works{% endif %}</p>
+</section>
+
+{% if run.triage %}
+<section>
+  <h2>2. Triage</h2>
+  <p>{{ run.triage.summary }}</p>
+  <table>
+    <tr><th>#</th><th>Advisory</th><th>Priority</th><th>Servers</th><th>Why</th></tr>
+    {% for t in run.triage.ranking %}
+    <tr><td>{{ loop.index }}</td><td class="mono">{{ t.advisory_id }}</td><td>{{ t.priority }}</td>
+        <td>{% for s in t.servers %}{{ names.get(s, s) }}{% if not loop.last %}, {% endif %}{% endfor %}</td><td>{{ t.reason }}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+
+{% if run.plan %}
+<section>
+  <h2>3. Plan</h2>
+  <p>{{ run.plan.summary }}</p>
+  <form method="post" action="/runs/{{ run.run_id }}/decide">
+  <table>
+    <tr><th>Wave</th><th>Servers</th><th>Advisories{% if run.status == 'awaiting_approval' %} (untick to leave one out){% endif %}</th><th>Why</th></tr>
+    {% for w in run.plan.waves %}
+    <tr><td>{{ loop.index }}</td>
+        <td>{% for s in w.servers %}{{ names.get(s, s) }} <span class="mono muted">{{ s }}</span><br>{% endfor %}</td>
+        <td class="mono">{% for a in w.advisories %}
+          {% if run.status == 'awaiting_approval' %}<label><input type="checkbox" checked onchange="this.nextElementSibling.disabled=this.checked"><input type="hidden" name="exclude" value="{{ a }}" disabled> {{ a }}</label><br>
+          {% else %}{{ a }}{% if run.approval and a in run.approval.exclude %} <span class="bad">(left out)</span>{% endif %}<br>{% endif %}
+        {% endfor %}</td>
+        <td>{{ w.why }}</td></tr>
+    {% endfor %}
+  </table>
+  <p><strong>Risk:</strong> {{ run.plan.risk }}</p>
+  <p><strong>Undo:</strong> {{ run.plan.rollback }}</p>
+  <p class="muted">Plan hash <span class="mono">{{ plan_hash[:16] }}</span>. An approval covers this exact plan.</p>
+
+  {% if run.status == 'awaiting_approval' %}
+    <h2>4. Approve</h2>
+    <p><label>Your name<br><input type="text" name="by" required></label></p>
+    <p><label>Note<br><textarea name="note" rows="2"></textarea></label></p>
+    <button name="decision" value="approve">Approve plan</button>
+    <button class="secondary" name="decision" value="reject">Reject</button>
+  {% endif %}
+  </form>
+  {% if run.approval %}
+    <p><strong>4. {{ run.approval.decision|capitalize }}</strong> by {{ run.approval.by }} at {{ run.approval.at[:19]|replace('T', ' ') }}
+       <span class="mono muted">{{ run.approval.approval_id }}</span>{% if run.approval.note %}: “{{ run.approval.note }}”{% endif %}</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if run.status in ('approved', 'wave_verified') %}
+<section>
+  <h2>5. Patch</h2>
+  <form method="post" action="/runs/{{ run.run_id }}/patch">
+    <button>Patch wave {{ run.waves_done + 1 }} of {{ run.plan.waves|length }}</button>
+  </form>
+</section>
+{% endif %}
+
+{% if run.patches %}
+<section>
+  <h2>5–6. Patch and verify</h2>
+  <table>
+    <tr><th>Wave</th><th>Server</th><th>Patch</th><th>Healthy</th><th>Notes</th></tr>
+    {% for p in run.patches %}
+      {% set v = run.verify|selectattr('server_id', 'equalto', p.server_id)|selectattr('wave', 'equalto', p.wave)|list %}
+      <tr><td>{{ p.wave }}</td><td>{{ names.get(p.server_id, p.server_id) }}</td>
+          <td>{{ p.status }} · {{ p.advisories|length }} advisories · dnf transaction {{ p.transaction }}</td>
+          <td>{% if v %}{% if v[0].healthy %}<span class="ok">yes</span>{% else %}<span class="bad">no</span>{% endif %}{% else %}…{% endif %}</td>
+          <td>{% if v %}{{ v[0].problems|join('; ') }}{% if v[0].reboot_needed %} Reboot needed.{% endif %}{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% if run.verify %}<p class="muted">{{ run.verify[-1].explanation }}</p>{% endif %}
+</section>
+{% endif %}
+
+{% if run.report %}
+<section>
+  <h2>7. Report</h2>
+  <pre>{{ run.report }}</pre>
+</section>
+{% endif %}
+
+<section>
+  <h2>History</h2>
+  <table>
+    {% for e in events %}
+    <tr><td class="mono muted">{{ e.at[11:19] }}</td><td>{{ e.kind }}</td>
+        <td class="mono">{% for k, v in e.items() if k not in ('at', 'kind') %}{{ k }}={{ v }} {% endfor %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endblock %}
