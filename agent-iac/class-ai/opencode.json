@@ -1,0 +1,14 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "classai": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Class AI",
+      "options": {
+        "baseURL": "https://ai.learn.resilientsecurity.cloud/v1",
+        "apiKey": "{env:CLASS_AI_KEY}"
+      },
+      "models": { "gpt-oss-20b": {}, "nova-2-lite": {} }
+    }
+  }
+}
