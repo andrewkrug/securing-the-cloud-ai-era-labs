@@ -34,6 +34,15 @@ Stratus is about 400 MB and downloads about 400 MB more on first use, so everyth
 rather than CloudShell's 1 GB home folder. CloudShell empties `/tmp` when the session ends: run the
 first two commands again in a new session. Remove it with `rm -rf ~/.stratus-red-team /tmp/stratus`.
 
+## How long logs are kept
+
+The S3 copy moves to cheaper storage as it ages, then is deleted after a year:
+Standard-IA at day 30, Glacier Instant Retrieval at day 90, Deep Archive at day 180, deleted at day 365.
+Each colder class bills a minimum stay (30, 90 and 180 days), so a log that moves or is deleted
+sooner is still billed for the rest. If you change `RetentionInDays`, `GlacierTransitionDays` or
+`DeepArchiveTransitionDays`, keep those gaps. To keep logs for less than a year, drop the colder
+transitions instead of squeezing them.
+
 ## Costs
 
 The encryption key costs about $1 a month. CloudWatch Logs charges for the data it takes in,

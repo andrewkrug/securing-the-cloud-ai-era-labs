@@ -8,8 +8,9 @@ boundary, so it can propose a deployment but can't ship IAM or public-access cha
 Exposure loop: **Remediate** (find and fix the flaws before deploy, with a person deciding the judgment calls) and
 **Deploy in production** (change set, a person's approval, verify, roll back, destroy).
 
-Works with any coding assistant (Claude Code, Antigravity or Gemini, Grok Build, and others), or with none: the
-`flawed/` template is what an agent might write, so the lab runs the same either way.
+Works with any AI coding assistant (Claude Code, Codex, Gemini CLI or Antigravity, GitHub Copilot, Grok Build and
+others), with class AI when an instructor turns it on, or with none: the `flawed/` template is what an agent might
+write, so the lab runs the same either way.
 
 ## Files
 
@@ -26,6 +27,7 @@ Works with any coding assistant (Claude Code, Antigravity or Gemini, Grok Build,
 | `accepted-findings.txt` | Checkov findings a person has accepted, with reasons. Agents must never edit it. |
 | `agent-role/agent-boundary.json` | The agent's permissions boundary: read, check, propose a change set for the `patch-reports-lab` stack, and invoke the report writer. Nothing else. |
 | `agent-role/agent-trust.json` | Trust policy for the agent's role (replace `ACCOUNT_ID`). |
+| `class-ai/opencode.json` | Points the open source opencode agent at class AI (`https://ai.learn.resilientsecurity.cloud/v1`), reading the key from `CLASS_AI_KEY`. Any tool that speaks the OpenAI API works the same way. |
 
 ## Run it (AWS CloudShell, us-west-2)
 
@@ -79,3 +81,30 @@ aws iam delete-policy --policy-arn arn:aws:iam::$ACCOUNT:policy/agent-iac-bounda
 sed -i '/^\[profile agent\]/,/^\[/{/^\[profile agent\]/d;/^\[/!d}' ~/.aws/config
 deactivate; rm -rf /tmp/iac /tmp/agent-trust.json work
 ```
+
+## Your assistant in CloudShell
+
+Install command-line agents under `/tmp` (CloudShell's home folder holds only 1 GB) and start them in this folder
+with `AWS_PROFILE=agent`, so their AWS calls use the fenced role. Keep their approval prompts on.
+
+```bash
+export npm_config_cache=/tmp/npm-cache npm_config_prefix=/tmp/agent PATH=/tmp/agent/bin:$PATH
+npm install -g @anthropic-ai/claude-code   # then: AWS_PROFILE=agent claude
+npm install -g @openai/codex               # then: AWS_PROFILE=agent codex
+npm install -g @google/gemini-cli          # then: AWS_PROFILE=agent gemini
+npm install -g @github/copilot             # then: AWS_PROFILE=agent copilot
+```
+
+Class AI, when your instructor has turned it on: create a key under Connect AI on the course site, then
+
+```bash
+npm install -g opencode-ai
+cp class-ai/opencode.json .
+read -rsp "Class AI key: " CLASS_AI_KEY && export CLASS_AI_KEY && echo
+AWS_PROFILE=agent opencode -m classai/gpt-oss-20b
+```
+
+Editor and browser assistants (Antigravity, Copilot in VS Code, Grok Build, a chat window) work too: paste the
+prompt, then bring the template into CloudShell with `cat > work/mine.yaml` or Actions > Upload file. Running an
+agent with `AWS_PROFILE=agent` in your own CloudShell is a habit, not a hard fence: it can still reach your
+credentials. Remove everything with `rm -rf /tmp/agent /tmp/npm-cache opencode.json`.

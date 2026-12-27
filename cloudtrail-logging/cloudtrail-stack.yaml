@@ -14,22 +14,22 @@ Parameters:
 
   RetentionInDays:
     Type: Number
-    Default: 90
-    Description: 'Number of days to retain logs in S3 before deletion'
+    Default: 365
+    Description: 'Days to keep logs in S3 before deletion. Keep it at least 180 days after DeepArchiveTransitionDays: Deep Archive bills a 180-day minimum'
     MinValue: 1
     MaxValue: 3653
 
   GlacierTransitionDays:
     Type: Number
-    Default: 30
-    Description: 'Number of days before transitioning to Glacier'
-    MinValue: 1
+    Default: 90
+    Description: 'Days before logs move to Glacier Instant Retrieval. Keep it at least 30 (Standard-IA minimum) and at least 90 days before DeepArchiveTransitionDays (Glacier Instant Retrieval minimum)'
+    MinValue: 30
     MaxValue: 3653
 
   DeepArchiveTransitionDays:
     Type: Number
-    Default: 60
-    Description: 'Number of days before transitioning to Deep Archive'
+    Default: 180
+    Description: 'Days before logs move to Deep Archive. Logs stay there at least 180 days (the minimum AWS bills), so keep RetentionInDays at least 180 days later'
     MinValue: 1
     MaxValue: 3653
 
@@ -191,6 +191,10 @@ Resources:
       VersioningConfiguration:
         Status: 'Enabled'
       ObjectLockEnabled: false
+      # Each colder storage class bills a minimum stay: 30 days in Standard-IA, 90 in Glacier
+      # Instant Retrieval, 180 in Deep Archive. With the defaults every log stays long enough
+      # in each one: Standard-IA days 30-90, Glacier IR days 90-180, Deep Archive days 180-365.
+      # Moving or deleting a log earlier still bills the rest of the minimum.
       LifecycleConfiguration:
         Rules:
           - Id: 'TransitionToIA'
