@@ -4,3 +4,5 @@ jinja2
 python-multipart
 boto3
 openai
+opentelemetry-sdk
+opentelemetry-exporter-otlp-proto-http

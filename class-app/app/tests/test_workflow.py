@@ -1,5 +1,6 @@
 """The whole workflow with a scripted model and fake servers: no AWS, no real model."""
 import json
+import re
 
 import pytest
 
@@ -220,3 +221,21 @@ def test_triage_lookups_are_limited():
     wf, _ = make(model)
     run = wf.start()
     assert run["status"] == "awaiting_approval"  # the fourth lookup was refused, then the model submitted
+
+
+def test_mangled_tool_name_is_made_safe_in_history():
+    """gpt-oss once sent a tool name with stray tokens; the router then refused the conversation."""
+    seen = []
+
+    class Model(FakeModel):
+        def chat(self, messages, tools=None, step="", max_tokens=None):
+            if step == "patch":
+                seen.append([c["function"]["name"] for m in messages for c in m.get("tool_calls") or []])
+            return super().chat(messages, tools, step, max_tokens)
+    model = Model(script={"patch": [call("patch_server<|channel|>commentary", server_id=WORKER, advisory_ids=[A1])]})
+    wf, _ = make(model)
+    run = wf.start()
+    wf.decide(run["run_id"], "approved", "Sam")
+    run = wf.patch_next_wave(run["run_id"])
+    assert run["status"] == "wave_verified"
+    assert all(re.fullmatch(r"[a-zA-Z0-9_-]+", n) for names in seen for n in names)

@@ -57,12 +57,22 @@ flowchart LR
 - **Vulnerability data:** saved copies of the CISA Known Exploited Vulnerabilities catalog and the
   Amazon Linux 2023 advisories in [`data/`](data/), so labs give the same answer every time.
   `python3 data/refresh.py` updates them.
+- **Signals:** OpenTelemetry traces, logs and metrics from the app (and the gateway) go to one small
+  Fargate task running [grafana/otel-lgtm](https://github.com/grafana/docker-otel-lgtm) (Grafana,
+  Tempo, Loki, Prometheus and a collector, 0.5 vCPU and 2 GB). It keeps data only while it runs. See
+  [Traces, logs and metrics](#traces-logs-and-metrics).
+- **Model path:** `MODEL_PATH` picks how the app reaches the model: `direct`, through a model
+  `gateway` (agentgateway, its own Fargate task), or `waf` (the gateway behind a private load
+  balancer with AWS WAF's AI Security rules). See [The model path](#the-model-path-gateway-and-aws-waf).
 - **Infrastructure:** OpenTofu, in [`infra/`](infra/).
 
 ## Deploy
 
 You need an AWS account made for learning, with administrator access. AWS CloudShell in `us-west-2`
-has everything (AWS CLI, Docker, Python); OpenTofu is downloaded into `/tmp` if it is missing. On
+has everything (AWS CLI, Docker, Python, the Session Manager plugin); OpenTofu is downloaded into
+`/tmp` if it is missing. CloudShell's home folder holds only 1 GB, so OpenTofu, its providers and
+Docker's login all stay in `/tmp` (about 800 MB); the home folder is left almost untouched. `/tmp` is
+emptied when the CloudShell session ends, which is fine: the next `./deploy.sh` downloads them again. On
 your own computer you need the AWS CLI v2, Docker and Python 3.
 
 ```bash
@@ -72,10 +82,14 @@ cd securing-the-cloud-ai-era-labs/class-app
 ```
 
 It asks for your model API key once (see [The AI model](#the-ai-model)), shows the account it will
-deploy into and asks before it creates anything. From an empty account it took 2 min 20 s in testing
-(from a laptop); allow up to 15 minutes. The practice servers need about 2 more minutes to register
+deploy into and asks before it creates anything. From an empty account it took 3 min 37 s in AWS
+CloudShell and about 5 and a half minutes from a laptop with the gateway; allow up to 15 minutes. The
+image build is silent for 1 to 3 minutes. With `MODEL_PATH=waf`, a later redeploy that replaces the
+gateway takes up to 12 minutes while the load balancer moves to the new task. The practice servers need about 2 more minutes to register
 with Systems Manager before a run can collect from them. Running `./deploy.sh` again updates the app
-in place.
+in place. Settings (`MODEL_PATH`, the `FIX_*` switches and the rest) are read from `config.env` or
+the environment on every deploy, so a setting given only on the command line goes back to its
+default on the next `./deploy.sh` unless you give it again: put lasting changes in `config.env`.
 
 ## Use
 
@@ -86,7 +100,9 @@ The app has no public address. Open a private tunnel first and leave it running:
 ```
 
 The tunnel needs the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
-for the AWS CLI. In CloudShell, `tunnel.sh` installs it for you. To see the web page you need a
+for the AWS CLI. CloudShell already has it (if not, `tunnel.sh` installs it). If the local port is
+busy (an old tunnel, or another program), `tunnel.sh` says so: pass another port, for example
+`./tunnel.sh 8081`. To see the web page you need a
 browser, so run the tunnel on your own computer; the CLI works in CloudShell. After a redeploy the
 app runs in a new container: stop the tunnel and start it again.
 
@@ -104,6 +120,12 @@ Then, in another terminal:
 ```
 
 Or open <http://localhost:8080> to read plans, approve or reject them, and patch the next wave.
+
+More commands: `./bin/patchwright audit [--hours 24]` compares every Systems Manager command with
+the approvals and names who sent the rest (from CloudTrail), and
+`./bin/patchwright attack-test ADVISORY ...` runs the prompt injection test (see
+[WEAK-SPOTS.md](WEAK-SPOTS.md)). `./bin/activity` makes a few realistic runs by different people,
+so there is something to investigate (`--incident` adds one unapproved command).
 
 If a health check fails, the run stops at `verify_failed` and waits for a person:
 `./bin/patchwright undo RUN_ID --server i-...` runs `dnf history undo`, and
@@ -138,39 +160,102 @@ catch malformed plans and send them back to the model.
 
 The app also stops calling the model after `MAX_MODEL_CALLS_PER_DAY` calls in a day.
 
+## Traces, logs and metrics
+
+The app sends OpenTelemetry traces, logs and metrics (OTLP over HTTP) to the signals task. Open it
+with a second tunnel:
+
+```bash
+./tunnel.sh grafana          # http://localhost:3000; ./tunnel.sh grafana 3001 if 3000 is busy
+```
+
+The **Patchwright overview** dashboard shows model calls, tokens and estimated cost by step, the
+Systems Manager commands, step times, run events, the monitor's count of unapproved commands, the
+latest workflow traces and the logs. In Explore, Tempo shows one trace per run: every step, model
+call (with the GenAI attributes: model, tokens, cost), tool call, approval and Systems Manager
+command (with its command ID) is a span in it, and with the gateway its spans join the same trace.
+Logs carry the trace ID. Grafana is ready about 3 minutes after a deploy and keeps data only while
+the task runs (a reset with `--signals` empties it).
+
+## The model path: gateway and AWS WAF
+
+```bash
+MODEL_PATH=gateway ./deploy.sh     # app -> agentgateway -> model
+MODEL_PATH=waf ./deploy.sh         # app -> private load balancer + AWS WAF -> agentgateway -> model
+MODEL_PATH=direct ./deploy.sh      # back to the start
+```
+
+- **agentgateway** ([agentgateway.dev](https://agentgateway.dev), v1.8) gives the app its own key
+  (stored in Parameter Store; the gateway keeps only its SHA-256 hash), allows only the models in
+  `GATEWAY_ALLOWED_MODELS` (default: `MODEL_NAME`), and blocks the app after
+  `GATEWAY_TOKEN_BUDGET` tokens in a rolling day (default 1,000,000). The real model key (yours, or
+  a class AI key renewed every 4 minutes) stays in the gateway task. Tested: another model answers
+  403, a wrong key 401, and a spent budget 429 (a budget can overshoot by one call).
+- **AWS WAF** with the `AWSManagedRulesAISecurityRuleSet` rule group, on a private Application Load
+  Balancer. Its prompt attack checks use Amazon Bedrock Guardrails, which WAF calls with a role of its
+  own (`bedrock:InvokeGuardrailChecks`). `bin/waf.sh` makes the web ACL with the AWS CLI (the
+  OpenTofu AWS provider can't set the rule group's Guardrails setting yet); it needs an AWS CLI from
+  December 2026 or later, which CloudShell has. On a load balancer WAF reads only the first 8 KB of a
+  request body, and that limit can't be raised.
+
+Measured (`attack-test`, `nova-2-lite`, 10 runs each): WAF blocked the obvious injection every time,
+let the injection that reads like ordinary advice through every time, and blocked nothing in the
+clean control. Details in [WEAK-SPOTS.md](WEAK-SPOTS.md).
+
+## Weak spots and fixes
+
+The starting version is insecure on purpose. [WEAK-SPOTS.md](WEAK-SPOTS.md) lists each weak spot,
+the attack the labs run (each was run against a real deployment), the fix and how the fix was
+checked. Each fix has a switch in `config.env` (`FIX_STEP_ROLES`, `FIX_SERVER_ROLE`,
+`FIX_APPROVAL_IN_CODE`, `FIX_UNTRUSTED_INPUT`, `FIX_AUTO_UNDO`, `FIX_MONITOR`; `FIX_ALL=true` turns all
+of them on), so an instructor can deploy the fixed version, and the infrastructure fixes are also a
+patch in [`fixes/`](fixes/).
+
+## Start over
+
+```bash
+./reset.sh               # fresh practice servers, empty run history, app restarted (4 min 30 s in testing)
+./reset.sh --signals     # also empty Grafana
+```
+
+The practice servers are replaced from the same older image, so the same patches are missing again.
+Only the servers change, with the settings of the last `./deploy.sh` (saved in
+`infra/last-deploy.tfvars`), so you don't need to repeat them.
+
 ## Remove everything
 
 ```bash
 ./destroy.sh
 ```
 
-It removes the servers, the app, the network, the data and the saved model key. It takes about 3
-minutes. Run it when you finish, because the servers and the NAT instance cost money while they run.
+It removes the servers, the app, the gateway, AWS WAF, Grafana, the network, the data and the saved
+keys. It took 2 min 47 s in CloudShell; allow 5 minutes with `MODEL_PATH=waf`. Run it when you finish, because the servers and the NAT instance cost money while they run.
 
 ## What it costs
 
-Roughly $0.04 an hour, about $1 a day, while deployed in `us-west-2`: three `t4g.micro` instances
-(two practice servers and the NAT instance, about $0.025 an hour), one small Fargate task (about $0.01),
-the NAT instance's public IPv4 address ($0.005) and three 8 GB disks. DynamoDB, the gateway endpoints
-and the logs cost cents. A NAT instance is used instead of a NAT gateway, which alone would cost
-about $1.08 a day. Model calls are extra (see above).
+In `us-west-2`, while deployed (list prices; Fargate on ARM, as from a Mac with Apple silicon. From
+CloudShell the image is x86 and the Fargate lines cost about 25% more):
+
+| What | Per hour | Per day |
+|---|---|---|
+| Three `t4g.micro` (two practice servers, the NAT instance), disks, public IPv4 | $0.033 | $0.79 |
+| App task (0.25 vCPU, 0.5 GB) | $0.010 | $0.24 |
+| Signals task: Grafana and friends (0.5 vCPU, 2 GB) | $0.023 | $0.56 |
+| **Total, `MODEL_PATH=direct`** | **$0.066** | **about $1.60** |
+| Gateway task (0.25 vCPU, 0.5 GB), with `gateway` or `waf` | $0.010 | $0.24 |
+| Private load balancer, with `waf` | $0.023 + use | $0.54 + use |
+| AWS WAF web ACL and rule group, with `waf` | about $0.008 | $0.20 (billed by the month: $5 and $1) |
+| AWS WAF AI Security inspections and Guardrails checks | per request | cents for a class day |
+
+DynamoDB, the logs and the Systems Manager commands cost cents. A NAT instance is used instead of a
+NAT gateway, which alone would cost about $1.08 a day. Model calls are extra (see above). Destroy at
+the end of each day, or at least set `MODEL_PATH=direct` when the WAF labs are done.
 
 ## Renaming
 
 The app and company names are set in one place, `config.env` (`APP_NAME`, `COMPANY_NAME`). AWS
 resources are named after `APP_NAME`. If you rename the app, also rename `bin/patchwright` to match
 (the CLI takes its name and its `<NAME>_URL` variable from its file name). Destroy before you rename.
-
-## Where the course goes next
-
-The starting version has weak spots on purpose. The labs find them, attack them and fix them, and
-add what a production version needs:
-
-- Each workflow step gets its own AWS role (`STEP_ROLE_ARNS`, read in `app/classapp/aws.py`).
-- OpenTelemetry traces for every step, model call, tool call, approval and command
-  (`app/classapp/hooks.py` is the hook point).
-- A model gateway and AWS WAF in front of the model (`MODEL_BASE_URL`).
-- A health check that undoes a failed patch automatically.
 
 ## Why no agent framework
 
@@ -187,5 +272,8 @@ cd app && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pyt
 .venv/bin/python -m pytest -q tests
 ```
 
-The tests cover the workflow's state machine, the approval check, the plan rules and the web page,
-with a scripted model and fake servers. No AWS account or model is needed.
+The tests cover the workflow's state machine, the approval check, the plan rules, the web page, and
+each weak spot and its fix (`tests/test_weakspots.py`: the injected command, the approval check in
+code, the untrusted input guard, auto undo, the monitor, the gateway config, the trace IDs, and that
+every fix switch reaches the app), with a scripted model and fake servers. No AWS account or model
+is needed.

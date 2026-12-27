@@ -2519,7 +2519,6 @@
 "CVE-2022-2795",
 "CVE-2022-3080",
 "CVE-2022-3094",
-"CVE-2022-3488",
 "CVE-2022-3736",
 "CVE-2022-38177",
 "CVE-2022-38178",
@@ -21609,29 +21608,27 @@
 "url": "https://alas.aws.amazon.com/AL2023/ALAS2023-2026-1533.html"
 },
 "ALAS2023-2026-1534": {
-"severity": "important",
+"severity": "medium",
 "packages": [
 "containerd"
 ],
 "cves": [
 "CVE-2026-25679",
 "CVE-2026-27139",
-"CVE-2026-27142",
-"CVE-2026-33186"
+"CVE-2026-27142"
 ],
 "published": "Mon, 13 Apr 2026 21:55:00 GMT",
 "url": "https://alas.aws.amazon.com/AL2023/ALAS2023-2026-1534.html"
 },
 "ALAS2023-2026-1535": {
-"severity": "important",
+"severity": "medium",
 "packages": [
 "nerdctl"
 ],
 "cves": [
 "CVE-2026-25679",
 "CVE-2026-27139",
-"CVE-2026-27142",
-"CVE-2026-33186"
+"CVE-2026-27142"
 ],
 "published": "Mon, 13 Apr 2026 21:55:00 GMT",
 "url": "https://alas.aws.amazon.com/AL2023/ALAS2023-2026-1535.html"
@@ -22046,26 +22043,23 @@
 "url": "https://alas.aws.amazon.com/AL2023/ALAS2023-2026-1550.html"
 },
 "ALAS2023-2026-1551": {
-"severity": "important",
+"severity": "low",
 "packages": [
 "credentials-fetcher"
 ],
-"cves": [
-"CVE-2026-33186"
-],
+"cves": [],
 "published": "Mon, 13 Apr 2026 21:55:00 GMT",
 "url": "https://alas.aws.amazon.com/AL2023/ALAS2023-2026-1551.html"
 },
 "ALAS2023-2026-1552": {
-"severity": "important",
+"severity": "medium",
 "packages": [
 "ecs-init"
 ],
 "cves": [
 "CVE-2026-25679",
 "CVE-2026-27139",
-"CVE-2026-27142",
-"CVE-2026-33186"
+"CVE-2026-27142"
 ],
 "published": "Mon, 13 Apr 2026 21:55:00 GMT",
 "url": "https://alas.aws.amazon.com/AL2023/ALAS2023-2026-1552.html"
@@ -22344,22 +22338,20 @@
 "cves": [
 "CVE-2026-25679",
 "CVE-2026-27139",
-"CVE-2026-27142",
-"CVE-2026-33186"
+"CVE-2026-27142"
 ],
 "published": "Mon, 13 Apr 2026 21:55:00 GMT",
 "url": "https://alas.aws.amazon.com/AL2023/ALAS2023-2026-1572.html"
 },
 "ALAS2023-2026-1573": {
-"severity": "important",
+"severity": "medium",
 "packages": [
 "soci-snapshotter"
 ],
 "cves": [
 "CVE-2026-25679",
 "CVE-2026-27139",
-"CVE-2026-27142",
-"CVE-2026-33186"
+"CVE-2026-27142"
 ],
 "published": "Mon, 13 Apr 2026 21:55:00 GMT",
 "url": "https://alas.aws.amazon.com/AL2023/ALAS2023-2026-1573.html"
@@ -26711,7 +26703,6 @@
 "CVE-2026-39834",
 "CVE-2026-39835",
 "CVE-2026-42508",
-"CVE-2026-46595",
 "CVE-2026-46597",
 "CVE-2026-46598"
 ],

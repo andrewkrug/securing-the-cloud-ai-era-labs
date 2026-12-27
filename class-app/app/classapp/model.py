@@ -16,7 +16,7 @@ import urllib.request
 
 import openai
 
-from . import aws, hooks
+from . import aws, hooks, telemetry
 from .settings import settings
 
 
@@ -84,6 +84,8 @@ class Model:
         if tools:
             kwargs["tools"] = tools
         with hooks.span("model_call", self.cfg.model_name, step=step, base_url=self.cfg.model_base_url) as sp:
+            # The W3C trace header, so a gateway in front of the model adds its spans to this trace.
+            kwargs["extra_headers"] = telemetry.inject({})
             try:
                 resp = self._client().chat.completions.create(**kwargs)
             except openai.AuthenticationError:

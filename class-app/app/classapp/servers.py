@@ -215,4 +215,4 @@ def judge_health(m, role):
 def undo_script(transaction_id):
     if not re.fullmatch(r"\d+", str(transaction_id)):
         raise ServerError(f"Not a dnf transaction ID: {transaction_id!r}")
-    return f"set -o pipefail\ndnf -y history undo {transaction_id} 2>&1 | tail -30\necho \"##rc $?"
+    return f"set -o pipefail\ndnf -y history undo {transaction_id} 2>&1 | tail -30\necho \"##rc $?\""

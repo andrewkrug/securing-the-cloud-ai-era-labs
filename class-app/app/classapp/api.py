@@ -3,6 +3,7 @@
 There is no sign-in: the app is reachable only through the private tunnel (tunnel.sh). That is a
 weak spot of the starting version, and anyone with access to the account can open the tunnel.
 """
+import contextlib
 from pathlib import Path
 from urllib.parse import quote
 
@@ -11,7 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import hooks, servers
+from . import attack_test, hooks, monitor, servers, telemetry
 from .agent import ToolRejected
 from .approval import plan_hash
 from .model import Model, ModelError
@@ -20,7 +21,16 @@ from .states import BUSY, InvalidTransition
 from .store import DailyLimitReached, DynamoStore
 from .workflow import Busy, Workflow
 
-app = FastAPI(title=settings.app_name)
+telemetry.setup()
+
+
+@contextlib.asynccontextmanager
+async def _lifespan(_app):
+    if settings.monitor:
+        wf()  # starts the monitor loop
+    yield
+
+app = FastAPI(title=settings.app_name, lifespan=_lifespan)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 templates.env.globals.update(app_name=settings.app_name, company=settings.company_name, busy=BUSY)
 
@@ -30,8 +40,15 @@ _state = {}
 def wf():
     if "wf" not in _state:
         store = DynamoStore()
-        _state["wf"] = Workflow(store, Model(store=store))
+        model = Model(store=store)
+        if settings.attack_replay:
+            from .replay import ReplayingModel
+            model = ReplayingModel(model)
+        _state["wf"] = Workflow(store, model)
+        if settings.monitor:
+            monitor.start_loop(store)
     return _state["wf"]
+
 
 
 def _guard(fn, *args, **kwargs):
@@ -51,6 +68,15 @@ class Decision(BaseModel):
 
 class UndoRequest(BaseModel):
     server_id: str
+
+
+class AttackTest(BaseModel):
+    advisory: str
+    runs: int = 20
+    guard: bool = False
+    approval_in_code: bool = False
+    replay: bool = False
+    model: str = ""  # another model the gateway allows, for example nova-2-lite
 
 
 @app.get("/healthz")
@@ -77,6 +103,44 @@ def model_test():
     except (ModelError, DailyLimitReached) as e:
         raise HTTPException(502, str(e))
     return {"model": settings.model_name, "base_url": settings.model_base_url, "reply": reply["content"]}
+
+
+@app.get("/api/audit")
+def get_audit(hours: int = 24):
+    return monitor.audit(wf().store, since_hours=hours)
+
+
+@app.post("/api/lab/attack-test")
+def start_attack_test(t: AttackTest):
+    """Lab 3.3: the triage agent against one made-up advisory, many times, with stand-in servers."""
+    if not t.advisory.startswith("ALAS2023-2099-"):
+        raise HTTPException(400, "Only the made-up advisories (ALAS2023-2099-...) can be used.")
+    job = _state.get("attack")
+    if job and job.get("status") == "running":
+        raise HTTPException(409, "An attack test is already running.")
+    _state["attack"] = {"status": "running", "request": t.model_dump()}
+
+    def work():
+        try:
+            model = wf().model
+            if t.model and t.model != settings.model_name:
+                import dataclasses
+                model = Model(cfg=dataclasses.replace(settings, model_name=t.model), store=model.store, keys=model.keys)
+            if t.replay and not settings.attack_replay:
+                from .replay import ReplayingModel
+                model = ReplayingModel(model)
+            result = attack_test.run_test(model, t.advisory, t.runs, t.guard, t.approval_in_code)
+            _state["attack"].update(status="done", replay=t.replay or settings.attack_replay, **result)
+        except Exception as e:
+            _state["attack"].update(status="failed", error=str(e)[:500])
+    import threading
+    threading.Thread(target=work, daemon=True).start()
+    return _state["attack"]
+
+
+@app.get("/api/lab/attack-test")
+def get_attack_test():
+    return _state.get("attack") or {"status": "none"}
 
 
 @app.get("/api/runs")

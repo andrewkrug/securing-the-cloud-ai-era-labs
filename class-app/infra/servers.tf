@@ -53,12 +53,13 @@ resource "aws_instance" "server" {
   instance_type          = var.server_instance_type
   subnet_id              = aws_subnet.private.id
   vpc_security_group_ids = [aws_security_group.server.id]
-  iam_instance_profile   = aws_iam_instance_profile.server.name
+  # WEAK SPOT (on purpose, until FIX_SERVER_ROLE): web-1 gets the over-powered role in weakspots.tf.
+  iam_instance_profile = each.value.role == "web" && !var.fix_server_role ? aws_iam_instance_profile.web_server[0].name : aws_iam_instance_profile.server.name
   metadata_options {
     http_tokens = "required"
   }
   # The image locks dnf to its own release, so nothing here installs patches by accident.
-  user_data = <<-EOF
+  user_data                   = <<-EOF
     #!/bin/bash
     set -eux
     hostnamectl set-hostname ${each.key}
@@ -76,4 +77,21 @@ resource "aws_instance" "server" {
     "${local.name}:info" = each.value.description
   }
   depends_on = [aws_route_table_association.private, aws_instance.nat]
+}
+
+# AmazonSSMManagedInstanceCore allows ssm:GetParameter(s) on every parameter, so any managed server
+# (and the NAT instance) could read the app's keys. Found by the weak spot 2 attack, after the web
+# server's own role was already fixed. Part of FIX_SERVER_ROLE.
+resource "aws_iam_role_policy" "no_app_secrets" {
+  for_each = var.fix_server_role ? { server = aws_iam_role.server.id, nat = aws_iam_role.nat.id } : {}
+  name     = "no-app-secrets"
+  role     = each.value
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Deny"
+      Action   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
+      Resource = "arn:${data.aws_partition.current.partition}:ssm:${var.region}:${local.account_id}:parameter/${local.name}/*"
+    }]
+  })
 }

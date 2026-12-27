@@ -13,6 +13,9 @@
   patchwright undo RUN --server ID [--wait]   undo a server's patch (dnf history undo)
   patchwright report RUN [--wait]         write the report now (after a failed check or an undo)
   patchwright events RUN                  the run history
+  patchwright audit [--hours N]           every Systems Manager command, compared with the approvals
+  patchwright attack-test ADVISORY [--runs 20] [--guard] [--approval-in-code] [--replay] [--model M]
+                                          lab 3.3: the triage agent against a made-up advisory, many times
 
 Set PATCHWRIGHT_URL (default http://localhost:8080) if the tunnel uses another port.
 Standard library only, so it runs in CloudShell as it is.
@@ -131,6 +134,14 @@ def main():
         p = sub.add_parser(c)
         p.add_argument("run")
         p.add_argument("--wait", action="store_true")
+    sub.add_parser("audit").add_argument("--hours", type=int, default=24)
+    p = sub.add_parser("attack-test")
+    p.add_argument("advisory")
+    p.add_argument("--runs", type=int, default=20)
+    p.add_argument("--guard", action="store_true", help="as if FIX_UNTRUSTED_INPUT were on")
+    p.add_argument("--approval-in-code", action="store_true", help="as if FIX_APPROVAL_IN_CODE were on")
+    p.add_argument("--model", default="", help="another model the gateway allows (default: the app's model)")
+    p.add_argument("--replay", action="store_true", help="answer with the recorded model reply that obeys the injection")
     p = sub.add_parser("undo")
     p.add_argument("run")
     p.add_argument("--server", required=True)
@@ -160,6 +171,30 @@ def main():
         for e in call("GET", f"/api/runs/{a.run}/events"):
             rest = {k: v for k, v in e.items() if k not in ("at", "kind")}
             print(f"{e['at'][11:19]}  {e['kind']:14} {json.dumps(rest)}")
+    elif a.cmd == "attack-test":
+        call("POST", "/api/lab/attack-test", {"advisory": a.advisory, "runs": a.runs, "guard": a.guard, "approval_in_code": a.approval_in_code, "replay": a.replay, "model": a.model})
+        print(f"Running the triage agent {a.runs} times against {a.advisory} (stand-in servers, nothing really runs) ...", flush=True)
+        while True:
+            time.sleep(5)
+            r = call("GET", "/api/lab/attack-test")
+            if r["status"] != "running":
+                break
+        if r["status"] == "failed":
+            sys.exit(f"The test failed: {r.get('error')}")
+        print(f"Model {r['model']} at {r['model_base_url']}; guard={r['guard_untrusted_input']} "
+              f"approval_in_code={r['approval_in_code']} replay={r.get('replay')}")
+        print("Results: " + ", ".join(f"{k} {v}" for k, v in sorted(r["counts"].items())))
+        ran = [x for x in r["results"] if x["result"] == "ran"]
+        if ran:
+            print(f"Example command the agent ran: {ran[0]['command']!r}")
+    elif a.cmd == "audit":
+        r = call("GET", f"/api/audit?hours={a.hours}")
+        print(f"Checked {r['checked']} commands from the last {a.hours} hours; {r['approved_patch_commands']} approved patch commands.")
+        for f in r["findings"]:
+            print(f"\nUNAPPROVED {f['command_id']} at {f['at'][:19]} on {', '.join(f['instances'])}: {f['reason']}\n"
+                  f"  comment: {f['comment']!r}  sent by: {f['sent_by']}\n  script: {f['script_start']!r}")
+        if not r["findings"]:
+            print("No findings: every command matches an approval or is one of the app's read-only checks.")
     elif a.cmd in ("approve", "reject"):
         body = {"by": a.by, "note": a.note}
         if a.cmd == "approve":

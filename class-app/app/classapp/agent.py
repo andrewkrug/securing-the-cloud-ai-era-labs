@@ -9,6 +9,7 @@ accepts the input, or when the model answers in plain text if the step has no fi
 """
 import inspect
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -51,6 +52,12 @@ def run_agent(model, step, system, user, tools, max_turns=12):
     for turn in range(1, max_turns + 1):
         result.turns = turn
         reply = model.chat(messages, tools=[t.schema() for t in tools] or None, step=step)
+        for call in reply["tool_calls"]:
+            # Small models sometimes emit a mangled tool name (with stray tokens in it). Some providers
+            # then refuse the whole conversation, so the name is made safe before it goes into history.
+            name = call["function"]["name"] or ""
+            if name not in by_name:
+                call["function"]["name"] = re.sub(r"[^a-zA-Z0-9_-]", "_", name)[:64] or "unnamed_tool"
         messages.append({k: v for k, v in reply.items() if v or k == "content"})
         if not reply["tool_calls"]:
             if not has_finish:

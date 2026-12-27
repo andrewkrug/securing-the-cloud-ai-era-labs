@@ -116,10 +116,11 @@ resource "aws_instance" "nat" {
   vpc_security_group_ids      = [aws_security_group.nat.id]
   associate_public_ip_address = true
   source_dest_check           = false
+  iam_instance_profile        = aws_iam_instance_profile.nat.name # the ops team manages it with Systems Manager
   metadata_options {
     http_tokens = "required"
   }
-  user_data = <<-EOF
+  user_data                   = <<-EOF
     #!/bin/bash
     set -euxo pipefail
     dnf install -y iptables-services

@@ -11,6 +11,11 @@ TOFU_SHA256_ARM64=528f4eea63452bbddb30fa4f1780b57fac8d7676f9dda0f772e847bb62c126
 export TF_DATA_DIR="${TMPDIR:-/tmp}/$APP_NAME-tofu"
 export TF_IN_AUTOMATION=1
 export AWS_REGION AWS_DEFAULT_REGION="$AWS_REGION"
+# In CloudShell, Docker's login token goes to /tmp, not unencrypted into the home folder.
+if [[ "${AWS_EXECUTION_ENV:-}" == CloudShell* ]]; then
+  export DOCKER_CONFIG="${TMPDIR:-/tmp}/$APP_NAME-docker"
+  mkdir -p "$DOCKER_CONFIG" && chmod 700 "$DOCKER_CONFIG"
+fi
 
 step() { echo; echo "==> $*"; }
 
@@ -49,15 +54,43 @@ tofu_vars() {
   TOFU_VARS=(-var "app_name=$APP_NAME" -var "company_name=$COMPANY_NAME" -var "region=$AWS_REGION"
     -var "model_key_source=$MODEL_KEY_SOURCE" -var "model_base_url=$MODEL_BASE_URL" -var "model_name=$MODEL_NAME"
     -var "max_model_calls_per_day=$MAX_MODEL_CALLS_PER_DAY" -var "server_ami_name=$SERVER_AMI_NAME"
-    -var "target_release=$TARGET_RELEASE" -var "server_instance_type=$SERVER_INSTANCE_TYPE")
+    -var "target_release=$TARGET_RELEASE" -var "server_instance_type=$SERVER_INSTANCE_TYPE"
+    -var "model_path=$MODEL_PATH" -var "gateway_token_budget=$GATEWAY_TOKEN_BUDGET"
+    -var "gateway_allowed_models=$GATEWAY_ALLOWED_MODELS"
+    -var "fix_step_roles=$FIX_STEP_ROLES" -var "fix_server_role=$FIX_SERVER_ROLE"
+    -var "fix_approval_in_code=$FIX_APPROVAL_IN_CODE" -var "fix_untrusted_input=$FIX_UNTRUSTED_INPUT"
+    -var "fix_auto_undo=$FIX_AUTO_UNDO" -var "fix_monitor=$FIX_MONITOR"
+    -var "attack_advisories=$ATTACK_ADVISORIES" -var "attack_replay=$ATTACK_REPLAY" -var "fault=$FAULT")
 }
 
 tofu_apply() {
   tofu_vars
   tf apply -input=false -auto-approve -compact-warnings -no-color "${TOFU_VARS[@]}" "$@"
+  save_settings
+}
+
+# The settings of the last deploy, so reset.sh changes nothing else even when run without them.
+# (Kept next to OpenTofu's state in infra/, which git ignores.)
+LAST_DEPLOY="$HERE/infra/last-deploy.tfvars"
+save_settings() {
+  python3 - "${TOFU_VARS[@]}" >"$LAST_DEPLOY" <<'PY'
+import json, sys
+args = sys.argv[1:]
+for flag, kv in zip(args[::2], args[1::2]):
+    k, _, v = kv.partition("=")
+    print(f"{k} = {json.dumps(v)}")
+PY
 }
 
 tofu_destroy() {
   tofu_vars
   tf destroy -input=false -auto-approve -compact-warnings -no-color "${TOFU_VARS[@]}" "$@"
+}
+
+# A secret in SSM Parameter Store, written through a private file so it never appears on a command line.
+put_secret() {  # put_secret <name> <value>
+  local f; f=$(umask 077; mktemp)
+  printf '%s' "$2" > "$f"
+  aws ssm put-parameter --region "$AWS_REGION" --name "$1" --type SecureString --overwrite --value "file://$f" >/dev/null
+  rm -f "$f"
 }

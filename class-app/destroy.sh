@@ -22,12 +22,14 @@ if [ "${1:-}" != "-y" ]; then
 fi
 
 tofu_init
+./bin/waf.sh down
 step "Removing the app, servers and network (about 3 minutes)"
 tofu_destroy -var image=""
 
-step "Removing the saved model key"
-aws ssm delete-parameter --region "$AWS_REGION" --name "/$APP_NAME/model-api-key" 2>/dev/null \
-  && echo "Removed /$APP_NAME/model-api-key" || echo "No saved key."
+step "Removing the saved keys"
+for p in model-api-key gateway-app-key; do
+  aws ssm delete-parameter --region "$AWS_REGION" --name "/$APP_NAME/$p" 2>/dev/null && echo "Removed /$APP_NAME/$p" || true
+done
 
 elapsed=$(( $(date +%s) - start ))
 echo

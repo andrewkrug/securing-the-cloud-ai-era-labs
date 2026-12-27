@@ -24,7 +24,7 @@ ensure_tofu
 
 account=$(aws sts get-caller-identity --query Account --output text)
 echo "Account: $account   Region: $AWS_REGION   App: $APP_NAME"
-echo "Model:   $MODEL_NAME at $MODEL_BASE_URL (key source: $MODEL_KEY_SOURCE)"
+echo "Model:   $MODEL_NAME at $MODEL_BASE_URL (key source: $MODEL_KEY_SOURCE, path: $MODEL_PATH)"
 if [ "$assume_yes" != "-y" ]; then
   read -r -p "Deploy into this account? Use a learning account only. [y/N] " answer
   [ "$answer" = "y" ] || [ "$answer" = "Y" ] || { echo "Stopped."; exit 1; }
@@ -40,14 +40,18 @@ if [ "$MODEL_KEY_SOURCE" = "key" ]; then
       read -r -s -p "Paste your model API key (not shown): " MODEL_API_KEY; echo
     fi
     [ -n "$MODEL_API_KEY" ] || { echo "No key given. Set MODEL_KEY_SOURCE=class-ai in config.env to use class AI." >&2; exit 1; }
-    # Through a private file, so the key is not on a command line other processes can see.
-    keyfile=$(umask 077; mktemp)
-    printf '%s' "$MODEL_API_KEY" > "$keyfile"
-    aws ssm put-parameter --region "$AWS_REGION" --name "$key_param" --type SecureString --overwrite \
-      --value "file://$keyfile" >/dev/null
-    rm -f "$keyfile"
+    put_secret "$key_param" "$MODEL_API_KEY"
     unset MODEL_API_KEY
     echo "Model key: saved in SSM Parameter Store ($key_param)."
+  fi
+fi
+
+# --- The app's own gateway key (MODEL_PATH=gateway or waf). The gateway keeps only its hash. ---
+if [ "$MODEL_PATH" != "direct" ]; then
+  gw_param="/$APP_NAME/gateway-app-key"
+  if ! aws ssm get-parameter --region "$AWS_REGION" --name "$gw_param" --query Parameter.Name --output text >/dev/null 2>&1; then
+    put_secret "$gw_param" "pwgw-$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+    echo "Gateway key for the app: made and saved in SSM Parameter Store ($gw_param)."
   fi
 fi
 
@@ -65,7 +69,7 @@ case "$(uname -m)" in
 esac
 tag=$( (cd app && find . -type f ! -path '*/__pycache__/*' ! -path './tests/*' ! -path './.venv/*' ! -path './.pytest_cache/*' -print0 | sort -z | xargs -0 sha256sum; sha256sum ../data/*.json) | sha256sum | cut -c1-12)
 image="$repo:$tag"
-step "Building the app image ($platform, tag $tag)"
+step "Building the app image ($platform, tag $tag; 1 to 3 minutes the first time)"
 aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "${repo%%/*}" >/dev/null
 rm -rf app/data && cp -R data app/data
 docker build --quiet --platform "$platform" -t "$image" app >/dev/null
@@ -73,8 +77,13 @@ rm -rf app/data
 docker push --quiet "$image" >/dev/null
 
 # --- Infrastructure, pass 2: everything else ---
-step "Creating the network, practice servers and app (about 5 minutes)"
+step "Creating the network, practice servers, signals and app (about 4 minutes)"
+[ "$MODEL_PATH" = "waf" ] || ./bin/waf.sh down   # switching away from waf: detach WAF before the load balancer goes
 tofu_apply -var image="$image" -var cpu_architecture="$arch"
+if [ "$MODEL_PATH" = "waf" ]; then
+  step "Attaching AWS WAF to the gateway's load balancer"
+  ./bin/waf.sh up
+fi
 
 elapsed=$(( $(date +%s) - start ))
 echo
@@ -86,3 +95,4 @@ echo "  ./bin/$APP_NAME servers        in another terminal: list the practice se
 echo "  ./bin/$APP_NAME model-test     check that the model answers"
 echo "  ./bin/$APP_NAME start --wait   collect, triage and plan, then wait for your approval"
 echo "  http://localhost:8080          the web page for plans and approvals (through the tunnel)"
+echo "  ./tunnel.sh grafana            traces, logs and metrics: http://localhost:3000 (ready about 3 minutes after deploy)"
