@@ -78,7 +78,19 @@ docker push --quiet "$image" >/dev/null
 
 # --- Infrastructure, pass 2: everything else ---
 step "Creating the network, practice servers, signals and app (about 4 minutes)"
-[ "$MODEL_PATH" = "waf" ] || ./bin/waf.sh down   # switching away from waf: detach WAF before the load balancer goes
+if [ "$MODEL_PATH" != "waf" ]; then
+  ./bin/waf.sh down   # switching away from waf: detach WAF before the load balancer goes
+  # The gateway's security group lets the load balancer's group in. OpenTofu deletes the load balancer's
+  # group before it updates the gateway's, and AWS refuses that (DependencyViolation) for 15 minutes
+  # before the deploy fails, so take that one rule out first.
+  sg_id() { aws ec2 describe-security-groups --region "$AWS_REGION" --filters Name=group-name,Values="$1" \
+              --query 'SecurityGroups[0].GroupId' --output text 2>/dev/null; }
+  alb_sg=$(sg_id "$APP_NAME-alb"); gw_sg=$(sg_id "$APP_NAME-gateway")
+  if [ "${alb_sg:-None}" != None ] && [ "${gw_sg:-None}" != None ]; then
+    aws ec2 revoke-security-group-ingress --region "$AWS_REGION" --group-id "$gw_sg" \
+      --ip-permissions "IpProtocol=tcp,FromPort=4000,ToPort=4000,UserIdGroupPairs=[{GroupId=$alb_sg}]" >/dev/null 2>&1 || true
+  fi
+fi
 tofu_apply -var image="$image" -var cpu_architecture="$arch"
 if [ "$MODEL_PATH" = "waf" ]; then
   step "Attaching AWS WAF to the gateway's load balancer"
