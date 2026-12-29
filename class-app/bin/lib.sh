@@ -199,7 +199,8 @@ tofu_vars() {
     -var "fix_step_roles=$FIX_STEP_ROLES" -var "fix_server_role=$FIX_SERVER_ROLE"
     -var "fix_approval_in_code=$FIX_APPROVAL_IN_CODE" -var "fix_untrusted_input=$FIX_UNTRUSTED_INPUT"
     -var "fix_auto_undo=$FIX_AUTO_UNDO" -var "fix_monitor=$FIX_MONITOR"
-    -var "attack_advisories=$ATTACK_ADVISORIES" -var "attack_replay=$ATTACK_REPLAY" -var "fault=$FAULT")
+    -var "attack_advisories=$ATTACK_ADVISORIES" -var "attack_replay=$ATTACK_REPLAY" -var "fault=$FAULT"
+    -var "server_logs=$SERVER_LOGS")
 }
 
 tofu_apply() {

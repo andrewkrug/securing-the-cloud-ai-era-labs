@@ -7,7 +7,7 @@ the tunnel (./tunnel.sh), like the CLI.
   ./bin/activity --runs 5         more runs
   ./bin/activity --incident       also one command on web-1 that nobody approved, sent straight to
                                   Systems Manager with the AWS CLI, disguised as a patch (for the
-                                  monitor in lab 2.3 and the purple team exercise in 3.2)
+                                  server logs in lab 2.3, the monitor and the purple team exercise in 3.2)
   ./bin/activity --incident-only  just the unapproved command
 
 Each run calls the model about 10 times. Standard library and the AWS CLI only.

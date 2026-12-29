@@ -68,6 +68,22 @@ resource "aws_instance" "server" {
     echo "<h1>${var.company_name} customer dashboard</h1>" > /usr/share/nginx/html/index.html
     systemctl enable --now nginx
     %{endif~}
+    %{~if var.server_logs~}
+    # Server logs (SERVER_LOGS, serverlogs.tf): the CloudWatch agent ships the journal and the SSM agent's log, and on web-1 nginx's access log as JSON.
+    %{if each.value.role == "web"~}
+    cat > /etc/nginx/conf.d/json-access-log.conf <<'NGINX'
+    log_format json escape=json '{"time":"$time_iso8601","remote_addr":"$remote_addr","method":"$request_method","uri":"$request_uri","status":$status,"bytes":$body_bytes_sent,"request_time":$request_time,"user_agent":"$http_user_agent","referer":"$http_referer"}';
+    access_log /var/log/nginx/access.json json;
+    NGINX
+    systemctl reload nginx
+    %{endif~}
+    # The agent from the newer release the patches are checked against: journal collection needs agent 1.300070 or later.
+    dnf install -y --releasever=${var.target_release} amazon-cloudwatch-agent
+    cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'CWAGENT'
+    ${local.cwagent_config[each.key]}
+    CWAGENT
+    /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+    %{endif~}
   EOF
   user_data_replace_on_change = true
   tags = {
