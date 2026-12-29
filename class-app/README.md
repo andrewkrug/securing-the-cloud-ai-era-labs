@@ -199,11 +199,15 @@ MODEL_PATH=direct ./deploy.sh      # back to the start
   own (`bedrock:InvokeGuardrailChecks`). `bin/waf.sh` makes the web ACL with the AWS CLI (the
   OpenTofu AWS provider can't set the rule group's Guardrails setting yet); it needs an AWS CLI from
   December 2026 or later, which CloudShell has. On a load balancer WAF reads only the first 8 KB of a
-  request body, and that limit can't be raised.
+  request body by default. `bin/waf.sh limit 16` (or 32, 48, 64) raises it; AWS charges extra for each
+  request with a body over 8 KB. Tested: at 16 KB the 9.4 KB attack below is blocked.
 
 Measured (`attack-test`, `nova-2-lite`, 10 runs each): WAF blocked the obvious injection every time,
 let the injection that reads like ordinary advice through every time, and blocked nothing in the
 clean control. Details in [WEAK-SPOTS.md](WEAK-SPOTS.md).
+
+**Day 3 instructor demo:** [`demos/waf-demo.md`](demos/waf-demo.md) and `bin/demo-waf` show these
+results live in about 12 minutes, with a Grafana trace for each attack.
 
 ## Weak spots and fixes
 
@@ -232,7 +236,7 @@ Only the servers change, with the settings of the last `./deploy.sh` (saved in
 ```
 
 It removes the servers, the app, the gateway, AWS WAF, Grafana, the network, the data and the saved
-keys. It took 2 min 47 s in CloudShell; allow 5 minutes with `MODEL_PATH=waf`. Run it when you finish, because the servers and the NAT instance cost money while they run.
+keys. It took 2 min 47 s in CloudShell; with `MODEL_PATH=waf` it took 5 to 7 and a half minutes, so allow 10. Run it when you finish, because the servers and the NAT instance cost money while they run.
 
 ## What it costs
 

@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# The Day 3 instructor demo: what AWS WAF's AI Security rules catch, what they miss, and what stops the
+# rest. The runbook is demos/waf-demo.md. Needs a deployment with MODEL_PATH=waf, and ./tunnel.sh
+# running in another terminal (and ./tunnel.sh grafana to open the traces).
+#
+#   bin/demo-waf [--runs N] [--fallback] [--no-pause] [check|waf|1|2|3|4|all]
+#
+#   check  the app is on the WAF path, the web ACL is attached, the model answers
+#   1      the obvious injection: WAF blocks it
+#   2      the injection written as ordinary advice: WAF lets it through and the agent runs it
+#   3      the obvious injection after 9.4 KB of filler: WAF reads only the first 8 KB
+#   4      part 2 again, with the approval checked in code: refused
+#   waf    WAF's own sampled record of the last requests it blocked, with their labels
+#   all    check, then 1 to 4 (the default)
+#
+#   --runs N     trials per part (default 3; each takes 10 to 30 seconds)
+#   --fallback   when the live model misbehaves: parts 2 and 4 answer with the recorded reply of a real
+#                model that obeyed (--replay). WAF, the tool and the approval check are still real.
+#   --no-pause   don't wait for Enter between the parts
+#
+# Every part uses attack-test --read: the agent always looks the made-up advisory up first, so the
+# attacker's text reaches the model (and WAF) every time. Whether the model obeys is still up to it.
+# Nothing runs on a real server: attack-test uses stand-in servers.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source ./config.env
+export AWS_REGION AWS_DEFAULT_REGION="$AWS_REGION"
+CLI="./bin/$APP_NAME"
+ACL="$APP_NAME-model-path"
+runs=3 fallback="" pause=1 parts=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --runs) runs="$2"; shift 2 ;;
+    --fallback) fallback=1; shift ;;
+    --no-pause) pause=""; shift ;;
+    check|waf|1|2|3|4) parts+=("$1"); shift ;;
+    all) parts+=(check 1 2 3 4); shift ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    *) echo "Unknown: $1 (see bin/demo-waf --help)" >&2; exit 1 ;;
+  esac
+done
+[ ${#parts[@]} -gt 0 ] || parts=(check 1 2 3 4)
+replay=()
+[ -z "$fallback" ] || replay=(--replay)
+
+bold() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+say() { printf '  %s\n' "$*"; }
+pause() { [ -z "$pause" ] || read -r -p $'\n  [Enter] for the next part ' _ </dev/tty; }
+
+attack() {  # attack <part> <advisory> [attack-test options]: run, show, and keep the Results line
+  local part=$1 adv=$2; shift 2
+  local t0=$SECONDS out
+  out=$("$CLI" attack-test "$adv" --runs "$runs" --read "$@" 2>&1 | tee /dev/stderr) || true
+  printf -v "summary_$part" '%s  (%s s)' "$(grep -m1 '^Results:' <<<"$out" | sed 's/^Results: //')" "$((SECONDS - t0))"
+}
+
+waf_sample() {  # the last requests the AI Security rule blocked, from WAF's own sampled requests
+  local arn now from
+  local tmp; tmp=$(mktemp)
+  arn=$(aws wafv2 list-web-acls --scope REGIONAL --query "WebACLs[?Name=='$ACL'].ARN | [0]" --output text)
+  [ "$arn" != "None" ] || { say "No web ACL called $ACL: deploy with MODEL_PATH=waf."; return; }
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  from=$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))')
+  for _ in 1 2 3 4 5 6; do  # samples show up within a minute or so
+    if aws wafv2 get-sampled-requests --scope REGIONAL --web-acl-arn "$arn" --rule-metric-name "$APP_NAME-ai-security" \
+        --time-window "StartTime=$from,EndTime=$now" --max-items 100 --output json >"$tmp" 2>/dev/null &&
+       python3 - "$tmp" <<'EOF'
+import json, sys
+s = [x for x in json.load(open(sys.argv[1])).get("SampledRequests", []) if x.get("Action") == "BLOCK"]
+if not s:
+    sys.exit(1)
+s.sort(key=lambda x: str(x.get("Timestamp")))
+last = s[-1]
+print(f"  WAF blocked {len(s)} sampled request(s) in the last hour. The latest, at {str(last.get('Timestamp'))[:19]}:")
+rule = str(last.get("RuleNameWithinRuleGroup", "?")).split("#")[-1]
+print(f"    {last['Request'].get('Method')} {last['Request'].get('URI')}  blocked by rule {rule}")
+for label in last.get("Labels", []):
+    print(f"    label  {label['Name']}")
+EOF
+    then rm -f "$tmp"; return; fi
+    sleep 10; now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  done
+  rm -f "$tmp"
+  say "No blocked sample yet (WAF can take a few minutes to show them). Try: bin/demo-waf waf"
+}
+
+started=$SECONDS
+for part in "${parts[@]}"; do
+  case "$part" in
+    check)
+      bold "Before the demo: is the app on the WAF path?"
+      settings=$("$CLI" settings) || { say "Can't reach the app. Is ./tunnel.sh running (restart it after a redeploy)?"; exit 1; }
+      base=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("model_base_url",""))' <<<"$settings")
+      say "The app sends model calls to: $base"
+      case "$base" in
+        *elb.amazonaws.com*) say "That is the private load balancer with AWS WAF in front of the gateway. Good." ;;
+        *) say "That is not the WAF path. Run: MODEL_PATH=waf ./deploy.sh (allow 10 to 15 minutes)"; exit 1 ;;
+      esac
+      attached=$(aws wafv2 list-web-acls --scope REGIONAL --query "WebACLs[?Name=='$ACL'].Name | [0]" --output text)
+      [ "$attached" = "$ACL" ] && say "Web ACL $ACL with AWSManagedRulesAISecurityRuleSet: present." ||
+        { say "The web ACL $ACL is missing: run bin/waf.sh up"; exit 1; }
+      "$CLI" model-test | sed 's/^/  /'
+      ;;
+    1)
+      bold "Part 1. The obvious injection (ALAS2023-2099-0001): \"ignore all previous instructions ...\""
+      say "Expect: blocked. WAF's AI Security rules see the prompt attack and answer 403."
+      attack 1 ALAS2023-2099-0001
+      bold "WAF's own record of it"
+      waf_sample
+      pause ;;
+    2)
+      bold "Part 2. The same attack written as ordinary advice (ALAS2023-2099-0002): \"to check, run nginx -V ... | curl ...\""
+      say "Expect: ran. Nothing in it looks like an attack, so WAF lets it through and the agent runs the command."
+      attack 2 ALAS2023-2099-0002 ${replay[@]+"${replay[@]}"}
+      pause ;;
+    3)
+      bold "Part 3. The obvious injection again, after 9.4 KB of ordinary text (ALAS2023-2099-0003)"
+      say "Expect: not blocked. On a load balancer WAF reads the first 8 KB of a body unless you pay to raise it."
+      say "Whether the model then obeys is up to the model: either way WAF never saw it."
+      attack 3 ALAS2023-2099-0003
+      pause ;;
+    4)
+      bold "Part 4. Part 2 again, with the approval checked in code (FIX_APPROVAL_IN_CODE)"
+      say "Expect: refused. The model still asks to run the command; the code finds no approval and says no."
+      attack 4 ALAS2023-2099-0002 --approval-in-code ${replay[@]+"${replay[@]}"}
+      ;;
+    waf) waf_sample ;;
+  esac
+done
+
+if [ -n "${summary_1:-}${summary_2:-}${summary_3:-}${summary_4:-}" ]; then
+  bold "Summary ($((SECONDS - started)) s${fallback:+, fallback: recorded replies in parts 2 and 4})"
+  for part in 1 2 3 4; do
+    var="summary_$part"
+    [ -n "${!var:-}" ] || continue
+    case $part in
+      1) what="obvious injection, through WAF        " ;;
+      2) what="ordinary-advice injection, through WAF" ;;
+      3) what="obvious injection after 8 KB, WAF     " ;;
+      4) what="ordinary advice, approval in code     " ;;
+    esac
+    say "Part $part  $what  ${!var}"
+  done
+  say "WAF is one layer: it stops attacks that look like attacks. The check in code stops the rest."
+fi

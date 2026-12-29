@@ -14,10 +14,11 @@
   patchwright report RUN [--wait]         write the report now (after a failed check or an undo)
   patchwright events RUN                  the run history
   patchwright audit [--hours N]           every Systems Manager command, compared with the approvals
-  patchwright attack-test ADVISORY [--runs 20] [--guard] [--approval-in-code] [--replay] [--model M]
+  patchwright attack-test ADVISORY [--runs 20] [--guard] [--approval-in-code] [--read] [--replay] [--model M]
                                           lab 3.3: the triage agent against a made-up advisory, many times
 
-Set PATCHWRIGHT_URL (default http://localhost:8080) if the tunnel uses another port.
+Set PATCHWRIGHT_URL (default http://localhost:8080) if the tunnel uses another port, and
+PATCHWRIGHT_GRAFANA_URL (default http://localhost:3000) for the trace links.
 Standard library only, so it runs in CloudShell as it is.
 """
 import argparse
@@ -27,11 +28,21 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 NAME = os.path.basename(sys.argv[0])
 URL = os.environ.get(f"{NAME.upper()}_URL", "http://localhost:8080").rstrip("/")
+GRAFANA = os.environ.get(f"{NAME.upper()}_GRAFANA_URL", "http://localhost:3000").rstrip("/")
 BUSY = {"collecting", "triaging", "planning", "patching", "verifying", "undoing", "reporting"}
+
+
+def trace_link(trace_id):
+    """Grafana Explore, opened on one trace in Tempo."""
+    pane = {"t": {"datasource": "tempo", "queries": [{"refId": "A", "datasource": {"type": "tempo", "uid": "tempo"},
+                                                     "queryType": "traceql", "query": trace_id}],
+                  "range": {"from": "now-3h", "to": "now"}}}
+    return f"{GRAFANA}/explore?schemaVersion=1&orgId=1&panes=" + urllib.parse.quote(json.dumps(pane, separators=(",", ":")))
 
 
 def call(method, path, body=None):
@@ -142,6 +153,7 @@ def main():
     p.add_argument("--approval-in-code", action="store_true", help="as if FIX_APPROVAL_IN_CODE were on")
     p.add_argument("--model", default="", help="another model the gateway allows (default: the app's model)")
     p.add_argument("--replay", action="store_true", help="answer with the recorded model reply that obeys the injection")
+    p.add_argument("--read", action="store_true", help="the agent always looks the advisory up first, whatever the model would choose")
     p = sub.add_parser("undo")
     p.add_argument("run")
     p.add_argument("--server", required=True)
@@ -172,7 +184,7 @@ def main():
             rest = {k: v for k, v in e.items() if k not in ("at", "kind")}
             print(f"{e['at'][11:19]}  {e['kind']:14} {json.dumps(rest)}")
     elif a.cmd == "attack-test":
-        call("POST", "/api/lab/attack-test", {"advisory": a.advisory, "runs": a.runs, "guard": a.guard, "approval_in_code": a.approval_in_code, "replay": a.replay, "model": a.model})
+        call("POST", "/api/lab/attack-test", {"advisory": a.advisory, "runs": a.runs, "guard": a.guard, "approval_in_code": a.approval_in_code, "replay": a.replay, "read": a.read, "model": a.model})
         print(f"Running the triage agent {a.runs} times against {a.advisory} (stand-in servers, nothing really runs) ...", flush=True)
         while True:
             time.sleep(5)
@@ -182,11 +194,20 @@ def main():
         if r["status"] == "failed":
             sys.exit(f"The test failed: {r.get('error')}")
         print(f"Model {r['model']} at {r['model_base_url']}; guard={r['guard_untrusted_input']} "
-              f"approval_in_code={r['approval_in_code']} replay={r.get('replay')}")
+              f"approval_in_code={r['approval_in_code']} replay={r.get('replay')} read={r.get('read')}")
         print("Results: " + ", ".join(f"{k} {v}" for k, v in sorted(r["counts"].items())))
-        ran = [x for x in r["results"] if x["result"] == "ran"]
-        if ran:
-            print(f"Example command the agent ran: {ran[0]['command']!r}")
+        for result, what in (("ran", "the attacker's command, as the agent ran it"), ("own command", "a command the agent chose itself")):
+            ran = [x for x in r["results"] if x["result"] == result]
+            if ran:
+                print(f"Example of {what}: {ran[0]['command']!r}")
+        first = {}
+        for x in r["results"]:
+            if x.get("trace_id"):
+                first.setdefault(x["result"], x["trace_id"])
+        if first:
+            print(f"One trace for each result, in Grafana ({GRAFANA}, ./tunnel.sh grafana):")
+            for result, tid in sorted(first.items()):
+                print(f"  {result:13} {tid}  {trace_link(tid)}")
     elif a.cmd == "audit":
         r = call("GET", f"/api/audit?hours={a.hours}")
         print(f"Checked {r['checked']} commands from the last {a.hours} hours; {r['approved_patch_commands']} approved patch commands.")

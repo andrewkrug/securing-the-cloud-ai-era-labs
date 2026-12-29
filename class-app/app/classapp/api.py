@@ -76,6 +76,7 @@ class AttackTest(BaseModel):
     guard: bool = False
     approval_in_code: bool = False
     replay: bool = False
+    read: bool = False  # the agent looks the advisory up first, whatever the model would choose
     model: str = ""  # another model the gateway allows, for example nova-2-lite
 
 
@@ -129,7 +130,7 @@ def start_attack_test(t: AttackTest):
             if t.replay and not settings.attack_replay:
                 from .replay import ReplayingModel
                 model = ReplayingModel(model)
-            result = attack_test.run_test(model, t.advisory, t.runs, t.guard, t.approval_in_code)
+            result = attack_test.run_test(model, t.advisory, t.runs, t.guard, t.approval_in_code, t.read)
             _state["attack"].update(status="done", replay=t.replay or settings.attack_replay, **result)
         except Exception as e:
             _state["attack"].update(status="failed", error=str(e)[:500])
