@@ -110,7 +110,7 @@ op = (l.get("Operation") or "run").replace("OperationType", "").lower()
 print(l.get("Who") or "unknown", age, op)' <<<"$lock")
   host=${who#*@}
   echo "OpenTofu's state is locked by an earlier $op ($who, $age min ago)."
-  if { [ "$host" = "$(hostname)" ] && ! pgrep -f "tofu -chdir=$HERE/infra" >/dev/null; } || [ "$age" -ge 60 ]; then
+  if { [ "$host" = "$(uname -n)" ] && ! pgrep -f "tofu -chdir=$HERE/infra" >/dev/null; } || [ "$age" -ge 60 ]; then
     echo "That run is no longer going (it was cut off), so the lock is removed."
   elif [ -z "${assume_yes:-}" ] && [ -t 0 ]; then
     read -r -p "Was that run cut off (for example a CloudShell session that ended)? Remove the lock? [y/N] " answer

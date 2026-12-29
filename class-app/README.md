@@ -75,6 +75,19 @@ Docker's login all stay in `/tmp` (about 800 MB); the home folder is left almost
 emptied when the CloudShell session ends, which is fine: the next `./deploy.sh` downloads them again. On
 your own computer you need the AWS CLI v2, Docker and Python 3.
 
+**OpenTofu's state is kept in your own account**, in an S3 bucket that `./deploy.sh` makes the first
+time (`<app>-tofu-state-<account>-<region>`: private, versioned, encrypted, locked with an S3 lock file).
+The settings of the last deploy are kept there too. So a new CloudShell session, an emptied home folder
+or a fresh `git clone` is fine: `./plan.sh`, `./reset.sh`, `./deploy.sh` and `./destroy.sh` find what
+you deployed. `./destroy.sh` deletes the bucket last. A deployment made before this change (state in
+`infra/terraform.tfstate`) is moved to the bucket the next time you run any of them.
+
+**Keep the CloudShell tab active while a script runs.** CloudShell stops after about 20 to 30 minutes
+without keyboard input, and a long break or a new sign-in can end the session; either stops a running
+`./deploy.sh`. Run it in the foreground and stay on the tab. If it was cut off, just run `./deploy.sh`
+again: it clears the lock the cut-off run left behind (or asks you first, if the run was in another
+session).
+
 ```bash
 git clone https://github.com/andrewkrug/securing-the-cloud-ai-era-labs.git
 cd securing-the-cloud-ai-era-labs/class-app
@@ -226,8 +239,8 @@ patch in [`fixes/`](fixes/).
 ```
 
 The practice servers are replaced from the same older image, so the same patches are missing again.
-Only the servers change, with the settings of the last `./deploy.sh` (saved in
-`infra/last-deploy.tfvars`), so you don't need to repeat them.
+Only the servers change, with the settings of the last `./deploy.sh` (saved in the state bucket), so
+you don't need to repeat them.
 
 ## Remove everything
 
@@ -235,8 +248,8 @@ Only the servers change, with the settings of the last `./deploy.sh` (saved in
 ./destroy.sh
 ```
 
-It removes the servers, the app, the gateway, AWS WAF, Grafana, the network, the data and the saved
-keys. It took 2 min 47 s in CloudShell; with `MODEL_PATH=waf` it took 5 to 7 and a half minutes, so allow 10. Run it when you finish, because the servers and the NAT instance cost money while they run.
+It removes the servers, the app, the gateway, AWS WAF, Grafana, the network, the data, the saved
+keys and, last, the bucket with OpenTofu's state. It took 2 min 47 s in CloudShell; with `MODEL_PATH=waf` it took 5 to 7 and a half minutes, so allow 10. Run it when you finish, because the servers and the NAT instance cost money while they run.
 
 ## What it costs
 
