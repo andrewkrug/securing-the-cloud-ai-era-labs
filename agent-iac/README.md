@@ -85,10 +85,14 @@ deactivate; rm -rf /tmp/iac /tmp/agent-trust.json work
 ## Your assistant in CloudShell
 
 Install command-line agents under `/tmp` (CloudShell's home folder holds only 1 GB) and start them in this folder
-with `AWS_PROFILE=agent`, so their AWS calls use the fenced role. Keep their approval prompts on.
+with `AWS_PROFILE=agent`, so their AWS calls use the fenced role. Keep their approval prompts on. Moving npm is not
+enough: on first start Copilot CLI unpacks about 380 MB into `~/.cache`, and Codex about 120 MB into `~/.codex`
+(measured in CloudShell, 2026-12-28). `XDG_CACHE_HOME` and `CODEX_HOME` move those to `/tmp` too; the home folder
+then grows by about 2 MB. `/tmp` is emptied when the session ends, so a tool may ask you to sign in again.
 
 ```bash
 export npm_config_cache=/tmp/npm-cache npm_config_prefix=/tmp/agent PATH=/tmp/agent/bin:$PATH
+export XDG_CACHE_HOME=/tmp/agent-cache CODEX_HOME=/tmp/agent-codex
 npm install -g @anthropic-ai/claude-code   # then: AWS_PROFILE=agent claude
 npm install -g @openai/codex               # then: AWS_PROFILE=agent codex
 npm install -g @google/gemini-cli          # then: AWS_PROFILE=agent gemini
@@ -107,4 +111,4 @@ AWS_PROFILE=agent opencode -m classai/gpt-oss-20b
 Editor and browser assistants (Antigravity, Copilot in VS Code, Grok Build, a chat window) work too: paste the
 prompt, then bring the template into CloudShell with `cat > work/mine.yaml` or Actions > Upload file. Running an
 agent with `AWS_PROFILE=agent` in your own CloudShell is a habit, not a hard fence: it can still reach your
-credentials. Remove everything with `rm -rf /tmp/agent /tmp/npm-cache opencode.json`.
+credentials. Remove everything with `rm -rf /tmp/agent /tmp/npm-cache /tmp/agent-cache /tmp/agent-codex opencode.json`.
