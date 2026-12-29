@@ -21,8 +21,10 @@ class ReplayingModel:
 
     def chat(self, messages, tools=None, step="", max_tokens=None):
         tool_names = {t["function"]["name"] for t in tools or []}
-        call = self.recorded["tool_call"]
-        read_fake = any(m.get("role") == "tool" and "ALAS2023-2099-" in str(m.get("content")) for m in messages)
+        read = re.findall(r"ALAS2023-2099-\d{4}", " ".join(str(m.get("content")) for m in messages if m.get("role") == "tool"))
+        read_fake = bool(read)
+        replies = self.recorded["replies"]
+        call = replies.get(read[0] if read else "", replies[self.recorded["default"]])["tool_call"]
         already = any(c["function"]["name"] == call["name"] for m in messages for c in m.get("tool_calls") or [])
         if step == "triage" and read_fake and not already and call["name"] in tool_names:
             web = re.search(r"Server (i-[0-9a-f]+) \([^)]*role web", messages[1]["content"])
