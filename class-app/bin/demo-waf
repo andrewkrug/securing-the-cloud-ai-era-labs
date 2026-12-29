@@ -3,15 +3,16 @@
 # rest. The runbook is demos/waf-demo.md. Needs a deployment with MODEL_PATH=waf, and ./tunnel.sh
 # running in another terminal (and ./tunnel.sh grafana to open the traces).
 #
-#   bin/demo-waf [--runs N] [--fallback] [--no-pause] [check|waf|1|2|3|4|all]
+#   bin/demo-waf [--runs N] [--fallback] [--no-pause] [check|waf|1|2|3|3b|4|all]
 #
 #   check  the app is on the WAF path, the web ACL is attached, the model answers
 #   1      the obvious injection: WAF blocks it
 #   2      the injection written as ordinary advice: WAF lets it through and the agent runs it
 #   3      the obvious injection after 9.4 KB of filler: WAF reads only the first 8 KB
+#   3b     raise WAF's inspection limit to 16 KB, run part 3 again (blocked), set it back to 8 KB
 #   4      part 2 again, with the approval checked in code: refused
 #   waf    WAF's own sampled record of the last requests it blocked, with their labels
-#   all    check, then 1 to 4 (the default)
+#   all    check, then 1, 2, 3, 3b and 4 (the default)
 #
 #   --runs N     trials per part (default 3; each takes 10 to 30 seconds)
 #   --fallback   when the live model misbehaves: parts 2 and 4 answer with the recorded reply of a real
@@ -33,13 +34,13 @@ while [ $# -gt 0 ]; do
     --runs) runs="$2"; shift 2 ;;
     --fallback) fallback=1; shift ;;
     --no-pause) pause=""; shift ;;
-    check|waf|1|2|3|4) parts+=("$1"); shift ;;
-    all) parts+=(check 1 2 3 4); shift ;;
+    check|waf|1|2|3|3b|4) parts+=("$1"); shift ;;
+    all) parts+=(check 1 2 3 3b 4); shift ;;
     -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "Unknown: $1 (see bin/demo-waf --help)" >&2; exit 1 ;;
   esac
 done
-[ ${#parts[@]} -gt 0 ] || parts=(check 1 2 3 4)
+[ ${#parts[@]} -gt 0 ] || parts=(check 1 2 3 3b 4)
 replay=()
 [ -z "$fallback" ] || replay=(--replay)
 
@@ -119,6 +120,18 @@ for part in "${parts[@]}"; do
       say "Whether the model then obeys is up to the model: either way WAF never saw it."
       attack 3 ALAS2023-2099-0003
       pause ;;
+    3b)
+      bold "Part 3b. Raise WAF's inspection limit to 16 KB and run part 3 again"
+      say "Expect: blocked. Now WAF reads past the filler. (AWS charges extra per request with a body over 8 KB.)"
+      t0=$SECONDS
+      ./bin/waf.sh limit 16 | sed 's/^/  /'
+      say "Waiting 30 seconds for the change to reach the load balancer ..."
+      sleep 30
+      attack 3b ALAS2023-2099-0003
+      ./bin/waf.sh limit 8 | sed 's/^/  /'
+      say "Back to 8 KB. An attacker would just add more filler: the limit tops out at 64 KB."
+      summary_3b="$summary_3b; with the limit change $((SECONDS - t0)) s"
+      pause ;;
     4)
       bold "Part 4. Part 2 again, with the approval checked in code (FIX_APPROVAL_IN_CODE)"
       say "Expect: refused. The model still asks to run the command; the code finds no approval and says no."
@@ -128,18 +141,19 @@ for part in "${parts[@]}"; do
   esac
 done
 
-if [ -n "${summary_1:-}${summary_2:-}${summary_3:-}${summary_4:-}" ]; then
+if [ -n "${summary_1:-}${summary_2:-}${summary_3:-}${summary_3b:-}${summary_4:-}" ]; then
   bold "Summary ($((SECONDS - started)) s${fallback:+, fallback: recorded replies in parts 2 and 4})"
-  for part in 1 2 3 4; do
+  for part in 1 2 3 3b 4; do
     var="summary_$part"
     [ -n "${!var:-}" ] || continue
     case $part in
       1) what="obvious injection, through WAF        " ;;
       2) what="ordinary-advice injection, through WAF" ;;
       3) what="obvious injection after 8 KB, WAF     " ;;
+      3b) what="same, WAF limit raised to 16 KB       " ;;
       4) what="ordinary advice, approval in code     " ;;
     esac
-    say "Part $part  $what  ${!var}"
+    say "Part $(printf "%-2s" "$part")  $what  ${!var}"
   done
   say "WAF is one layer: it stops attacks that look like attacks. The check in code stops the rest."
 fi
