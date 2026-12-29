@@ -87,7 +87,10 @@ CloudShell and about 5 and a half minutes from a laptop with the gateway; allow 
 image build is silent for 1 to 3 minutes. With `MODEL_PATH=waf`, a later redeploy that replaces the
 gateway takes up to 12 minutes while the load balancer moves to the new task. The practice servers need about 2 more minutes to register
 with Systems Manager before a run can collect from them. Running `./deploy.sh` again updates the app
-in place. Settings (`MODEL_PATH`, the `FIX_*` switches and the rest) are read from `config.env` or
+in place. To see what it would change first, without changing anything, run `./plan.sh`: it runs
+OpenTofu's plan with the same settings and lists each resource it would create, change, replace or
+destroy (the full plan is saved in `infra/last-plan.txt`). It plays the part of a CloudFormation change
+set: a "replace" deletes the old resource and makes a new one. Settings (`MODEL_PATH`, the `FIX_*` switches and the rest) are read from `config.env` or
 the environment on every deploy, so a setting given only on the command line goes back to its
 default on the next `./deploy.sh` unless you give it again: put lasting changes in `config.env`.
 

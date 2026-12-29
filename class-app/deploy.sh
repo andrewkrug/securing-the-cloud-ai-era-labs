@@ -67,7 +67,7 @@ case "$(uname -m)" in
   arm64|aarch64) arch=ARM64; platform=linux/arm64 ;;
   *) echo "Unsupported processor: $(uname -m)" >&2; exit 1 ;;
 esac
-tag=$( (cd app && find . -type f ! -path '*/__pycache__/*' ! -path './tests/*' ! -path './.venv/*' ! -path './.pytest_cache/*' -print0 | sort -z | xargs -0 sha256sum; sha256sum ../data/*.json) | sha256sum | cut -c1-12)
+tag=$(app_image_tag)
 image="$repo:$tag"
 step "Building the app image ($platform, tag $tag; 1 to 3 minutes the first time)"
 aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "${repo%%/*}" >/dev/null

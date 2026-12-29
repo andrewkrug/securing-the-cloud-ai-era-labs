@@ -1,7 +1,7 @@
 Fixes for five infrastructure flaws that Checkov finds in class-app/infra (see WEAK-SPOTS.md, row 6):
 encrypted server disks, VPC flow logs, a closed default security group, point-in-time recovery for
 the run table, and image scanning. From the repository root: git apply class-app/fixes/iac-flaws.patch
-Checked with Checkov 3.4: 51 failed checks before, 46 after.
+Checked with Checkov 3.4.20: 47 failed checks before, 42 after (the new flow log group adds two of its own).
 
 diff -ru a/app.tf b/app.tf
 --- a/class-app/infra/app.tf	2026-12-27 11:15:11

@@ -60,3 +60,6 @@ target/
 .DS_Store
 .claude/settings.local.json
 # --- end nightly-optimize baseline ---
+
+# The last ./plan.sh output (it names the account)
+class-app/infra/last-plan.txt

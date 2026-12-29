@@ -44,6 +44,11 @@ ensure_tofu() {
 
 tf() { "$TOFU" -chdir="$HERE/infra" "$@"; }
 
+# The app image's tag: a hash of the app's files and the saved data, so an unchanged app keeps its image.
+app_image_tag() {
+  (cd "$HERE/app" && find . -type f ! -path '*/__pycache__/*' ! -path './tests/*' ! -path './.venv/*' ! -path './.pytest_cache/*' -print0 | sort -z | xargs -0 sha256sum; sha256sum ../data/*.json) | sha256sum | cut -c1-12
+}
+
 tofu_init() {
   step "Preparing OpenTofu"
   tf init -input=false -no-color >/dev/null
