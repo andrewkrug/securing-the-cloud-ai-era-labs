@@ -156,3 +156,9 @@ variable "attack_replay" {
   type        = bool
   default     = false
 }
+
+variable "server_logs" {
+  description = "Lab 2.3: the CloudWatch agent on each practice server ships its system journal, and web-1's nginx access log as JSON, to CloudWatch Logs."
+  type        = bool
+  default     = false
+}

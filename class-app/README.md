@@ -193,6 +193,32 @@ command (with its command ID) is a span in it, and with the gateway its spans jo
 Logs carry the trace ID. Grafana is ready about 3 minutes after a deploy and keeps data only while
 the task runs (a reset with `--signals` empties it).
 
+## Server logs (Lab 2.3)
+
+The app's own log lines (one JSON object per line) are in CloudWatch Logs, in `/patchwright/app`.
+What happens on the practice servers is not: it stays on each server and is gone when the server is
+replaced. `SERVER_LOGS=true` turns that on:
+
+```bash
+sed -i 's/SERVER_LOGS:-false/SERVER_LOGS:-true/' config.env   # or SERVER_LOGS=true ./deploy.sh
+./plan.sh      # 3 log groups and 2 role policies to create, both practice servers replaced
+./deploy.sh
+```
+
+The servers' user data installs the Amazon CloudWatch agent (from the newer `TARGET_RELEASE`
+repository: collecting the journal needs agent 1.300070 or later) and points it at three log groups,
+kept for 7 days:
+
+| Log group | What | Format in Logs Insights |
+|---|---|---|
+| `/patchwright/servers/journal` | the systemd journal of both servers: sudo, new users, services starting and stopping | JSON: `body.MESSAGE`, `body.SYSLOG_IDENTIFIER`, `body._HOSTNAME`, `body._SYSTEMD_UNIT`, ... |
+| `/patchwright/servers/ssm-agent` | the Systems Manager agent's log: every Run Command (command ID and the commands) and session | plain text: use `parse` |
+| `/patchwright/servers/nginx` | web-1's nginx access log | JSON: `status`, `uri`, `user_agent`, `remote_addr`, ... |
+
+Log streams are named `<server>/<instance ID>`. The server roles may write only to these groups. The
+agent starts reading the journal when it starts, so the boot itself is mostly missing. Lab 2.3 uses
+`./bin/activity --incident` and these logs to find a command on web-1 that nobody approved.
+
 ## The model path: gateway and AWS WAF
 
 ```bash
