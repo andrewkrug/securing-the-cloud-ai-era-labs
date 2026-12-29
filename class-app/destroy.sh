@@ -1,5 +1,6 @@
 #!/bin/bash
-# Remove everything deploy.sh created, including the saved model key. One command:
+# Remove everything deploy.sh created, including the saved model key and, last, the bucket that holds
+# OpenTofu's state. One command:
 #
 #   ./destroy.sh        asks first
 #   ./destroy.sh -y     does not ask
@@ -10,6 +11,7 @@ source ./config.env
 source ./bin/lib.sh
 
 start=$(date +%s)
+assume_yes=""; [ "${1:-}" != "-y" ] || assume_yes=1
 need aws
 need python3
 ensure_tofu
@@ -21,15 +23,21 @@ if [ "${1:-}" != "-y" ]; then
   [ "$answer" = "y" ] || [ "$answer" = "Y" ] || { echo "Stopped."; exit 1; }
 fi
 
-tofu_init
 ./bin/waf.sh down
-step "Removing the app, servers and network (about 3 minutes)"
-tofu_destroy -var image=""
+if nothing_deployed; then
+  echo "No state bucket (s3://$STATE_BUCKET): nothing was deployed with OpenTofu here, or it was removed already."
+else
+  tofu_init
+  step "Removing the app, servers and network (about 3 minutes)"
+  tofu_destroy -var image=""
+fi
 
 step "Removing the saved keys"
 for p in model-api-key gateway-app-key; do
   aws ssm delete-parameter --region "$AWS_REGION" --name "/$APP_NAME/$p" 2>/dev/null && echo "Removed /$APP_NAME/$p" || true
 done
+
+remove_state_bucket
 
 elapsed=$(( $(date +%s) - start ))
 echo

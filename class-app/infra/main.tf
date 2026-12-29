@@ -3,7 +3,10 @@
 # STARTING VERSION: INSECURE ON PURPOSE. Do not copy this into production.
 
 terraform {
-  required_version = ">= 1.8"
+  required_version = ">= 1.10"
+  # The state is kept in an S3 bucket in your account. deploy.sh makes the bucket and fills in the
+  # settings (bucket, key, region, encrypt, use_lockfile) when it runs "tofu init".
+  backend "s3" {}
   required_providers {
     aws = {
       source  = "hashicorp/aws"
