@@ -132,7 +132,7 @@ nothing_deployed() {
 # A deployment made before the state moved to S3 (state in infra/terraform.tfstate) is moved there once.
 tofu_init() {
   local local_state="$HERE/infra/terraform.tfstate" local_settings="$HERE/infra/last-deploy.tfvars"
-  local migrate=()
+  local migrate=(-reconfigure)
   state_names
   step "Preparing OpenTofu (state in s3://$STATE_BUCKET)"
   if [ "${1:-}" = create ] || [ -s "$local_state" ] || ! state_bucket_exists; then
@@ -142,15 +142,18 @@ tofu_init() {
     if aws s3api head-object --bucket "$STATE_BUCKET" --key "$STATE_KEY" >/dev/null 2>&1; then
       echo "The bucket already has the state; infra/terraform.tfstate is not used (kept as terraform.tfstate.old)."
     else
-      echo "Moving the state from infra/terraform.tfstate to the bucket."
+      echo "Moving the state from infra/terraform.tfstate to the bucket (a copy stays in terraform.tfstate.old)."
+      cp "$local_state" "$local_state.old"
+      rm -f "$TF_DATA_DIR/terraform.tfstate"   # forget the old local backend, so init sees the move
       migrate=(-migrate-state -force-copy)
     fi
   fi
-  tf init -input=false -no-color -reconfigure ${migrate[@]+"${migrate[@]}"} \
+  tf init -input=false -no-color "${migrate[@]}" \
     -backend-config="bucket=$STATE_BUCKET" -backend-config="key=$STATE_KEY" -backend-config="region=$AWS_REGION" \
     -backend-config="encrypt=true" -backend-config="use_lockfile=true" >/dev/null
-  if [ -s "$local_state" ]; then
-    mv "$local_state" "$local_state.old"; rm -f "$local_state.backup"
+  if [ -e "$local_state" ]; then
+    [ -e "$local_state.old" ] || mv "$local_state" "$local_state.old"
+    rm -f "$local_state" "$local_state.backup"
   fi
   if [ -s "$local_settings" ]; then
     aws s3api head-object --bucket "$STATE_BUCKET" --key "$SETTINGS_KEY" >/dev/null 2>&1 ||
