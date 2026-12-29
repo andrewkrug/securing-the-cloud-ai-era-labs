@@ -203,9 +203,67 @@ tofu_vars() {
 }
 
 tofu_apply() {
+  local log; log=$(mktemp)
   tofu_vars
-  tf apply -input=false -auto-approve -compact-warnings -no-color "${TOFU_VARS[@]}" "$@"
+  local try
+  # A run that was cut off can leave resources that AWS made but the state never recorded. Take them
+  # over (tofu import) and try again, instead of failing on "already exists" for ever.
+  for try in 1 2 3 4; do
+    tf apply -input=false -auto-approve -compact-warnings -no-color "${TOFU_VARS[@]}" "$@" 2>&1 | tee "$log" && break
+    [ "$try" -lt 4 ] && adopt_existing "$log" "$@" || { rm -f "$log"; return 1; }
+    step "Trying again with those resources taken over"
+  done
+  rm -f "$log"
   save_settings
+}
+
+# Find the "already exists" errors in an apply's output and import each of those resources into the
+# state. Returns 1 if there were none, or one of them can't be taken over.
+adopt_existing() {
+  local log=$1; shift
+  local found="" addr type name id ns vpc vars=() a
+  for a in "$@"; do case "$a" in -target=*) ;; *) vars+=("$a") ;; esac; done
+  while IFS=$'\t' read -r addr type name; do
+    [ -n "$addr" ] || continue
+    id=""
+    case "$type" in
+      aws_iam_role|aws_iam_instance_profile|aws_cloudwatch_log_group|aws_ecr_repository|aws_dynamodb_table)
+        id=$name ;;
+      aws_ecs_service)
+        [ -n "$name" ] || { name=${addr#aws_ecs_service.}; name=${name%%[*}; [ "$name" = app ] && name=$APP_NAME || name="$APP_NAME-$name"; }
+        id="$APP_NAME/$name" ;;
+      aws_service_discovery_service)
+        ns=$(tf state show -no-color aws_service_discovery_private_dns_namespace.main 2>/dev/null | awk '$1 == "id" {gsub(/"/, "", $3); print $3}')
+        id=$(aws servicediscovery list-services --filters "Name=NAMESPACE_ID,Values=$ns,Condition=EQ" \
+               --query "Services[?Name=='$name'].Id | [0]" --output text 2>/dev/null) ;;
+      aws_security_group)
+        vpc=$(tf state show -no-color aws_vpc.main 2>/dev/null | awk '$1 == "id" {gsub(/"/, "", $3); print $3}')
+        id=$(aws ec2 describe-security-groups --filters "Name=group-name,Values=$name" "Name=vpc-id,Values=$vpc" \
+               --query 'SecurityGroups[0].GroupId' --output text 2>/dev/null) ;;
+    esac
+    if [ -z "$id" ] || [ "$id" = None ]; then
+      echo "$addr ($name) already exists in AWS but can't be taken over automatically." >&2; return 1
+    fi
+    echo "Taking over $addr ($id), made by a run that was cut off."
+    tf import -input=false -no-color "${TOFU_VARS[@]}" ${vars[@]+"${vars[@]}"} "$addr" "$id" >/dev/null || return 1
+    found=1
+  done < <(python3 - "$log" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+for block in re.split(r"\n(?=Error: )", text):
+    if not block.startswith("Error: "):
+        continue
+    if not re.search(r"already ?exists|AlreadyExists|not idempotent|Duplicate|ConflictingDomainExists", block, re.I):
+        continue
+    m = re.search(r"^\s*with ([\w.\[\]\"-]+),", block, re.M)
+    if not m:
+        continue
+    addr = m.group(1)
+    name = re.search(r"^Error: [^(\n]*\(([^)\n]+)\)", block)
+    print(f"{addr}\t{addr.split('.')[0]}\t{name.group(1) if name else ''}")
+PY
+)
+  [ -n "$found" ]
 }
 
 # The settings of the last deploy, so reset.sh changes nothing else even when run without them.
