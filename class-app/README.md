@@ -207,7 +207,7 @@ let the injection that reads like ordinary advice through every time, and blocke
 clean control. Details in [WEAK-SPOTS.md](WEAK-SPOTS.md).
 
 **Day 3 instructor demo:** [`demos/waf-demo.md`](demos/waf-demo.md) and `bin/demo-waf` show these
-results live in about 12 minutes, with a Grafana trace for each attack.
+results live in about 13 minutes, with a Grafana trace for each attack.
 
 ## Weak spots and fixes
 
