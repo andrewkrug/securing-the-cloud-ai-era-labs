@@ -44,6 +44,10 @@ MODEL_KEY_SOURCE=class-ai MODEL_BASE_URL=https://ai.learn.resilientsecurity.clou
   `./deploy.sh` on the WAF path took 6 min 35 s. Switching an existing
   deployment from `direct` or `gateway` to `waf` takes up to 12 minutes (the load balancer waits for
   the new gateway task). Don't switch live.
+- OpenTofu's state is kept in an S3 bucket in the account, not on the machine, so you can deploy
+  from CloudShell and later run `./plan.sh` or `./destroy.sh` from your laptop or a new CloudShell
+  session. In CloudShell, keep the tab active while `./deploy.sh` runs (it stops after 20 to 30 idle
+  minutes); if a run was cut off, run `./deploy.sh` again.
 - Use `nova-2-lite`: in testing it obeyed the injection 20 of 20 times; `gpt-oss-20b` 2 of 20.
 - Then, in two more terminals, leave these running:
 
@@ -178,7 +182,7 @@ do at the start of Day 2:
 | Symptom | Likely cause | What the student runs | How long |
 |---|---|---|---|
 | `./tunnel.sh` says the session can't start, or `Connection refused` | The CloudShell session ended overnight (normal); `/tmp` is empty | `./tunnel.sh` again (it reinstalls the plugin if needed) | 1 min |
-| `deploy.sh` or `destroy.sh` says OpenTofu is missing | `/tmp` was emptied with the CloudShell session | Nothing: the next `./deploy.sh` downloads it again (the state is in `infra/`) | 2 min |
+| `deploy.sh` or `destroy.sh` says OpenTofu is missing | `/tmp` was emptied with the CloudShell session | Nothing: the next `./deploy.sh` downloads it again (the state is in an S3 bucket in the account) | 2 min |
 | `servers` shows a server missing, or a run fails at collect | A practice server stopped or lost its Systems Manager registration | `./reset.sh` (fresh servers, empty run history) | 4 min 30 s |
 | `model-test` fails with 401/403 from class AI | Class AI is off, or the student's budget ran out | Instructor: check Admin, Class AI. Student: nothing | 1 min |
 | `model-test` fails with "daily limit" | `MAX_MODEL_CALLS_PER_DAY` reached (300 calls) | Wait for midnight UTC, or `MAX_MODEL_CALLS_PER_DAY=600 ./deploy.sh` | 4 to 7 min |

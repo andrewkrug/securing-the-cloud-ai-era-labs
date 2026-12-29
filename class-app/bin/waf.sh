@@ -30,7 +30,8 @@ body_limit() {  # the web ACL's association config for a body inspection limit i
 
 case "${1:-}" in
   up)
-    target=$(tf output -json waf_target)
+    # deploy.sh has prepared OpenTofu already; run on its own (a new session), prepare it first.
+    target=$(tf output -json waf_target 2>/dev/null) || { tofu_init >/dev/null; target=$(tf output -json waf_target); }
     alb=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["alb_arn"])' <<<"$target")
     role=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["guardrails_role_arn"])' <<<"$target")
     rules=$(python3 - "$role" "$APP_NAME" <<'EOF'

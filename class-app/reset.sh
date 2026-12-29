@@ -30,6 +30,7 @@ if [ -z "$assume_yes" ]; then
   [ "$answer" = "y" ] || [ "$answer" = "Y" ] || { echo "Stopped."; exit 1; }
 fi
 
+! nothing_deployed || { echo "Nothing deployed yet (no state bucket s3://$STATE_BUCKET): run ./deploy.sh first." >&2; exit 1; }
 tofu_init
 image=$(tf output -raw image 2>/dev/null || true)
 arch=$(tf output -raw cpu_architecture 2>/dev/null || true)

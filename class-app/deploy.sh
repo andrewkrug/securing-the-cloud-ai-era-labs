@@ -5,7 +5,9 @@
 #   ./deploy.sh -y         does not ask
 #
 # Needs: AWS CLI v2, Docker, Python 3. OpenTofu is downloaded into /tmp if it is missing.
-# Works in AWS CloudShell. Settings come from config.env.
+# Works in AWS CloudShell. Settings come from config.env. OpenTofu's state is kept in an S3 bucket in
+# this account (made here the first time), so you can run this again from a new CloudShell session, also
+# after a run that was cut off.
 #
 # STARTING VERSION: INSECURE ON PURPOSE. Use a learning account only, never production.
 set -euo pipefail
@@ -56,7 +58,7 @@ if [ "$MODEL_PATH" != "direct" ]; then
 fi
 
 # --- Infrastructure, pass 1: the image repository ---
-tofu_init
+tofu_init create
 step "Creating the image repository"
 tofu_apply -target=aws_ecr_repository.app -var image="" >/dev/null
 repo=$(tf output -raw ecr_repository_url)
